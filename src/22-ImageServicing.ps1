@@ -555,7 +555,11 @@ function Add-UpdateGroup {
         [Parameter(Mandatory)][string]$MountDir,
         [Parameter(Mandatory)][object[]]$Group,
         [string]$Label = 'update package',
-        [string]$ImageLabel
+        [string]$ImageLabel,
+        # DISM error codes that count as the package having done its job here, such as 0x8007007E when the
+        # combined cumulative update goes into WinRE only to bring its servicing stack forward.
+        [string[]]$AcceptErrorCode,
+        [string]$AcceptedDetail
     )
 
     if (-not $Group -or $Group.Count -eq 0) { return $true }
@@ -620,6 +624,14 @@ function Add-UpdateGroup {
             if (Test-DismImageUnserviceable -Output $Output -LogPath $DismLog) {
                 $Unserviceable = $true
                 break
+            }
+            if ($AcceptErrorCode) {
+                $Code = Get-DismErrorCode -Output $Output -ExitCode $ExitCode
+                if ($Code -and @($AcceptErrorCode | Where-Object { $_ -ieq $Code }).Count -gt 0) {
+                    Write-HostTimestamp "      Applied (DISM ended with $Code, which is expected here)." -ForegroundColor Green
+                    Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Applied' -Detail $(if ($AcceptedDetail) { $AcceptedDetail } else { "Ended with $Code, expected here" }) -Checkpoints $Checkpoints
+                    return $true
+                }
             }
 
             if ($Attempt -lt $MaxAttempts) {

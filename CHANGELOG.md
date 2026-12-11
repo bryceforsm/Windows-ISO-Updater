@@ -11,7 +11,7 @@ What changed in each release. Versions are dates, `yyyy.MM.dd.<revision>`. Relea
 
 ### Changed
 
-- The recovery image (`winre.wim`) now gets the servicing stack from the month's cumulative update before the Safe OS Dynamic Update, as [Microsoft's procedure](https://learn.microsoft.com/en-us/windows/deployment/update/media-dynamic-update) does, so a Safe OS update that expects a newer servicing stack than the media shipped with still installs. See [Why Build From Media That Is Already Current](docs/design-notes.md#why-build-from-media-that-is-already-current).
+- The recovery image (`winre.wim`) now gets the servicing stack from the month's cumulative update before the Safe OS Dynamic Update, as [Microsoft's procedure](https://learn.microsoft.com/en-us/windows/deployment/update/media-dynamic-update) does, so a Safe OS update that expects a newer servicing stack than the media shipped with still installs. Windows 10 and Server up to 2022 get the servicing stack file pulled out of the update. Windows 11 24H2 and later and Server 2025 have no separate file, so the recovery image gets the whole cumulative update, and the `0x8007007E` DISM usually ends with there counts as success, as Microsoft's procedure says. This adds a few minutes once per ISO. See [Why Build From Media That Is Already Current](docs/design-notes.md#why-build-from-media-that-is-already-current).
 - `boot.wim` no longer gets the .NET cumulative update. WinPE has no .NET Framework, so DISM only ever answered *not applicable*, and the build record no longer lists two meaningless `Skipped` lines for it.
 
 ## [2026.11.22.9](https://github.com/bryceforsm/Windows-ISO-Updater/releases/tag/2026.11.22.9) - 2026-11-22

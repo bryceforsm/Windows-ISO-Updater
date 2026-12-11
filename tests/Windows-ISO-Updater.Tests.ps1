@@ -5,7 +5,7 @@ BeforeAll {
     $Ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $ScriptFile).Path, [ref]$null, [ref]$null)
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
-        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack',
+        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup',
         'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
@@ -969,6 +969,50 @@ Describe 'Resolve-EditionIndexes' {
         $Unmatched = $null
         Resolve-EditionIndexes -Images $script:Images -Tokens 'Home,Ultimate' -Unmatched ([ref]$Unmatched) | Should -Be @(1)
         @($Unmatched) | Should -Be @('Ultimate')
+    }
+}
+
+Describe 'Add-UpdateGroup' {
+    BeforeAll {
+        # DISM is never run here: Invoke-Dism stands in, ending each call however the test says.
+        function Invoke-Dism { param($ArgumentList) $global:LASTEXITCODE = $script:FakeExit; return $script:FakeOutput }
+        function Add-ServicingResult { param($Image, $Package, $Result, $Detail, $Checkpoints) $script:Results.Add([pscustomobject]@{ Package = $Package; Result = $Result; Detail = $Detail }) }
+        function Get-ConsoleWidth { 0 }
+        function Write-HostLog { param($Message, $ForegroundColor) }
+        function Start-Sleep { param($Seconds) }
+        function Save-DismLog { param($Path, $Package, $ImageLabel) }
+        $script:WorkRoot = $TestDrive
+        $script:Lcu = @((Join-Path $TestDrive 'windows11.0-kb5043080-x64.msu'), (Join-Path $TestDrive 'windows11.0-kb5143579-x64.msu'))
+        foreach ($File in $script:Lcu) { Set-Content -LiteralPath $File -Value 'x' }
+    }
+
+    BeforeEach {
+        $script:Results = New-Object System.Collections.Generic.List[object]
+        $script:ImageUnserviceable = $false
+        # What DISM prints when the combined update goes into WinRE: the stack lands and the rest does not apply.
+        $script:FakeOutput = @('Processing 1 of 1 - Adding package Package_for_RollupFix', 'Error: 0x8007007e', 'The specified module could not be found.')
+        $script:FakeExit = -2147024770
+    }
+
+    It 'counts an accepted error code as applied, with the detail it is given' {
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'winre.wim' -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward' | Should -BeTrue
+        $script:Results.Count | Should -Be 1
+        $script:Results[0].Result | Should -Be 'Applied'
+        $script:Results[0].Package | Should -Be 'windows11.0-kb5143579-x64.msu'
+        $script:Results[0].Detail | Should -Be 'Servicing stack brought forward'
+    }
+
+    It 'still fails on that error code when it is not accepted' {
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'install.wim' | Should -BeFalse
+        $script:Results[-1].Result | Should -Be 'Failed'
+        $script:Results[-1].Detail | Should -Match '0x8007007E'
+    }
+
+    It 'does not accept a different error code' {
+        $script:FakeOutput = @('Error: 0x80070228')
+        $script:FakeExit = -2147024344
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'winre.wim' -AcceptErrorCode '0x8007007E' | Should -BeFalse
+        $script:Results[-1].Result | Should -Be 'Failed'
     }
 }
 

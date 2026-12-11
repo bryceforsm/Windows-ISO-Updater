@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.4   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.5   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.4'
+$ScriptVersion = '2026.12.10.5'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -665,6 +665,9 @@ $script:OfflineLcuCapNoted  = $null
 # Filled in as servicing happens, because by the time the tattoo is written the images are already
 # dismounted and DISM's own log is the only other record of which package landed on which image.
 $script:TattooServicing   = New-Object System.Collections.Generic.List[object]
+# The packages that went into a recovery image only to bring its servicing stack forward, so the build record can
+# judge each recovery image by its Safe OS result alone.
+$script:WinReStackPackages = New-Object System.Collections.Generic.List[string]
 $script:TattooResidueMB   = 0
 $script:TattooResidueFound = New-Object System.Collections.Generic.List[string]
 # Sampled as the run goes, because winre.wim only exists while its edition is mounted and install.wim is
@@ -4929,7 +4932,11 @@ function Add-UpdateGroup {
         [Parameter(Mandatory)][string]$MountDir,
         [Parameter(Mandatory)][object[]]$Group,
         [string]$Label = 'update package',
-        [string]$ImageLabel
+        [string]$ImageLabel,
+        # DISM error codes that count as the package having done its job here, such as 0x8007007E when the
+        # combined cumulative update goes into WinRE only to bring its servicing stack forward.
+        [string[]]$AcceptErrorCode,
+        [string]$AcceptedDetail
     )
 
     if (-not $Group -or $Group.Count -eq 0) { return $true }
@@ -4994,6 +5001,14 @@ function Add-UpdateGroup {
             if (Test-DismImageUnserviceable -Output $Output -LogPath $DismLog) {
                 $Unserviceable = $true
                 break
+            }
+            if ($AcceptErrorCode) {
+                $Code = Get-DismErrorCode -Output $Output -ExitCode $ExitCode
+                if ($Code -and @($AcceptErrorCode | Where-Object { $_ -ieq $Code }).Count -gt 0) {
+                    Write-HostTimestamp "      Applied (DISM ended with $Code, which is expected here)." -ForegroundColor Green
+                    Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Applied' -Detail $(if ($AcceptedDetail) { $AcceptedDetail } else { "Ended with $Code, expected here" }) -Checkpoints $Checkpoints
+                    return $true
+                }
             }
 
             if ($Attempt -lt $MaxAttempts) {
@@ -7866,7 +7881,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 Mount-WindowsImage -ImagePath $InstallWimExtracted -Index $Index -Path $MountDir -ErrorAction Stop | Out-Null
 
                 # Per Microsoft, the recovery image inside this edition gets the servicing stack and then the Safe OS
-                # Dynamic Update, never the LCU's own content, so with no Safe OS package there is nothing to mount for.
+                # Dynamic Update, so with no Safe OS package there is nothing to mount for.
                 $WinReWim = Join-Path $MountDir 'Windows\System32\Recovery\winre.wim'
                 $WinReLabel = "winre.wim (inside index $Index, $EditionName)"
                 $WinReSizeLabel = "winre.wim (index $Index)"
@@ -7907,10 +7922,23 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                 $script:ImageUnserviceable = $false
                                 # Microsoft's step 1 for WinRE: bring its servicing stack up to the LCU's before the Safe OS
                                 # update, which can expect it. Not fatal on its own, since the Safe OS update still gets a turn.
-                                foreach ($Group in $UpdateGroups) {
-                                    if (-not $script:ServicingStackFiles.Contains("$(@($Group)[-1])")) { continue }
-                                    Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
-                                    if ($script:ImageUnserviceable) { break }
+                                $StackGroups = @($UpdateGroups | Where-Object { $script:ServicingStackFiles.Contains("$(@($_)[-1])") })
+                                if ($StackGroups.Count -gt 0) {
+                                    # Windows 10 and Server up to 2022 pack the stack as its own file, which is quick to apply.
+                                    foreach ($Group in $StackGroups) {
+                                        $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($Group)[-1])"))
+                                        Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
+                                        if ($script:ImageUnserviceable) { break }
+                                    }
+                                }
+                                elseif ($script:Lcu) {
+                                    # From 24H2 and Server 2025 there is no separate stack file to pull out, so this does what
+                                    # Microsoft's procedure does: add the whole combined update, with its checkpoints staged beside
+                                    # it. Only the stack is applicable to WinRE, and DISM usually ends with 0x8007007E, which
+                                    # Microsoft documents as a known result that is safe to ignore.
+                                    Write-HostTimestamp '      This update carries no separate servicing stack file, so the cumulative update goes in to bring the recovery image''s servicing stack forward, as Microsoft''s procedure does.'
+                                    $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($script:Lcu)[-1])"))
+                                    Add-UpdateGroup -MountDir $WinReMount -Group @($script:Lcu) -Label 'cumulative update (for the servicing stack)' -ImageLabel $WinReLabel -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward. DISM ended with 0x8007007E, a known result Microsoft says to ignore' | Out-Null
                                 }
                                 if ($script:ImageUnserviceable) {
                                     # Recorded here because the Safe OS update never gets a turn, and its result is what the build record reports.
@@ -8400,8 +8428,7 @@ if (-not $SkipTattoo) {
         $Failed         = @($script:TattooServicing | Where-Object { $_.Result -eq 'Failed' })
         # The servicing stack that goes in first is a step toward the Safe OS update, not an outcome of its own, so
         # only the Safe OS results decide each edition's status. They are still listed under Servicing.
-        $StackLeaves    = @($script:ServicingStackFiles | ForEach-Object { Split-Path -Leaf "$_" })
-        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and $StackLeaves -notcontains "$($_.Package)" })
+        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and -not $script:WinReStackPackages.Contains("$($_.Package)") })
         $WinReApplied   = @($WinReResults | Where-Object { $_.Result -eq 'Applied' }).Count
         $WinReFailed    = @($WinReResults | Where-Object { $_.Result -eq 'Failed' }).Count
         $WinReSkipped   = @($WinReResults | Where-Object { $_.Result -eq 'Skipped' }).Count

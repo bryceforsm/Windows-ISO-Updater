@@ -15,8 +15,7 @@ if (-not $SkipTattoo) {
         $Failed         = @($script:TattooServicing | Where-Object { $_.Result -eq 'Failed' })
         # The servicing stack that goes in first is a step toward the Safe OS update, not an outcome of its own, so
         # only the Safe OS results decide each edition's status. They are still listed under Servicing.
-        $StackLeaves    = @($script:ServicingStackFiles | ForEach-Object { Split-Path -Leaf "$_" })
-        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and $StackLeaves -notcontains "$($_.Package)" })
+        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and -not $script:WinReStackPackages.Contains("$($_.Package)") })
         $WinReApplied   = @($WinReResults | Where-Object { $_.Result -eq 'Applied' }).Count
         $WinReFailed    = @($WinReResults | Where-Object { $_.Result -eq 'Failed' }).Count
         $WinReSkipped   = @($WinReResults | Where-Object { $_.Result -eq 'Skipped' }).Count
