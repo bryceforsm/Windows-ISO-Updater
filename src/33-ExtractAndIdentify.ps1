@@ -130,7 +130,7 @@ if (-not (Test-Path -LiteralPath $InstallWimExtracted) -and (Test-Path -LiteralP
 }
 
 if (-not (Test-Path -LiteralPath $InstallWimExtracted)) {
-    Write-HostTimestamp 'No editable install.wim is present after extraction. Cannot continue.' -ForegroundColor Red
+    Write-HostTimestamp 'The extracted media has no install.wim to service, so this run stops here.' -ForegroundColor Red
     Stop-RunLogging | Out-Null
     exit 1
 }

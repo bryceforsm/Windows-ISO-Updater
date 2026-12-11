@@ -272,7 +272,7 @@ function Test-FidoScript {
 
     # Catch the same thing hidden behind obfuscation rather than a plain command call.
     if ($Text -match '(?i)FromBase64String|-\s*Encoded\s*Command|\benc\b\s+[A-Za-z0-9+/=]{40,}') {
-        Write-HostTimestamp '  The downloaded Fido helper contains encoded/obfuscated code. Refusing to run it.' -ForegroundColor Red
+        Write-HostTimestamp '  The downloaded Fido helper contains encoded or obfuscated code. Refusing to run it.' -ForegroundColor Red
         return $false
     }
 

@@ -649,7 +649,7 @@ function Add-UpdateGroup {
 
         $Extra = if ($Group.Count -gt 1) { " (+$($Group.Count - 1) prior checkpoint file(s) staged alongside)" } else { '' }
         Write-HostTimestamp "      Applying ${Label}: $(Split-Path -Leaf $Target)$Extra"
-        Write-HostTimestamp '      Running DISM /Add-Package with the target as the sole package (this can take several minutes)...'
+        Write-HostTimestamp '      Running DISM /Add-Package (this can take several minutes)...'
         # Once a run, and only where the bar is drawn, since a log reader never sees it.
         if (-not $script:DismProgressNoteShown -and (Get-ConsoleWidth) -gt 0) {
             $script:DismProgressNoteShown = $true
@@ -673,7 +673,7 @@ function Add-UpdateGroup {
                 return $true
             }
             if ($Output -match '0x800f081e') {
-                Write-HostTimestamp '      Already present / not applicable - skipping.'
+                Write-HostTimestamp '      Already in the image, or not meant for it, so it is skipped.'
                 Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Skipped' -Detail 'Already present or not applicable (0x800F081E)' -Checkpoints $Checkpoints
                 return $true
             }
@@ -746,7 +746,7 @@ function Add-UpdateGroup {
         return $false
     }
     catch {
-        Write-HostTimestamp "      This package couldn't be staged/applied: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        Write-HostTimestamp "      This package could not be prepared or applied: $($_.Exception.Message)" -ForegroundColor DarkYellow
         Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Group[$Group.Count - 1]) -Result 'Failed' -Detail $_.Exception.Message -Checkpoints $Checkpoints
         return $false
     }

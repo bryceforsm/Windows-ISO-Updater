@@ -90,7 +90,7 @@ else {
     if ($script:Lcu) {
         $UpdateGroups.Add(@($script:Lcu))
         if ($script:LcuReapplied) {
-            Write-HostTimestamp 'WARNING: -ReapplyUpdates is integrating updates into media that already carries them. This may leave the Setup binaries on the media mismatched with the ones inside boot.wim, which can stop Windows 11 Setup Dynamic Update from completing when imaging a computer with Windows 11.' -ForegroundColor Yellow
+            Write-HostTimestamp '-ReapplyUpdates is integrating updates into media that already carries them. This may leave the Setup binaries on the media mismatched with the ones inside boot.wim, which can stop Windows 11 Setup Dynamic Update from completing when imaging a computer with Windows 11.' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }
@@ -104,7 +104,7 @@ else {
         Write-Host $LineBreak
     }
     elseif ($script:LcuSkippedBaselineOnly) {
-        Write-HostTimestamp '  WARNING: no baseline cumulative update was found, so the image keeps the patch level of the source ISO. Supply the baseline package with -UpdatePath if that level is too old.' -ForegroundColor Yellow
+        Write-HostTimestamp '  No baseline cumulative update was found, so the image keeps the patch level of the source ISO. Supply the baseline package with -UpdatePath if that level is too old.' -ForegroundColor Yellow
         Write-Host $LineBreak
     }
     else {
@@ -171,7 +171,7 @@ else {
             }
         }
         else {
-            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, WinRE is patched with the Safe OS update, not the LCU).' -ForegroundColor Yellow
+            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so the recovery image (WinRE) stays as the media shipped it.' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }

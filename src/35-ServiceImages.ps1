@@ -80,7 +80,7 @@ else {
 $UnservicedKept = @($KeepIndexes | Where-Object { $ServiceIndexes -notcontains $_ })
 if ($UnservicedKept.Count -gt 0 -and -not $SkipUpdates) {
     $UnservicedNames = $InstallImages | Where-Object { $UnservicedKept -contains [int]$_.ImageIndex } | ForEach-Object { $_.ImageName }
-    Write-HostTimestamp "Warning: these editions stay in the ISO but will NOT be updated, so installing them gives an unpatched Windows: $($UnservicedNames -join ', ')" -ForegroundColor Yellow
+    Write-HostTimestamp "These editions stay in the ISO but will NOT be updated, so installing them gives an unpatched Windows: $($UnservicedNames -join ', ')" -ForegroundColor Yellow
     Write-HostTimestamp '  Drop -Edition (or add them to -KeepEditions) so every edition left in the ISO is serviced.' -ForegroundColor Yellow
     Write-Host $LineBreak
 }
@@ -130,7 +130,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                         # Seconds spent here buy skipping a whole mount, /ResetBase and re-export below.
                         $WinReSourceHash = Get-Sha256 -Path $WinReWim
                         if (Copy-CachedWinReImage -WinReWim $WinReWim -SourceHash $WinReSourceHash) {
-                            Write-HostTimestamp '    This edition ships the recovery image an earlier one was serviced from, so the serviced copy goes straight in.' -ForegroundColor Green
+                            Write-HostTimestamp '    This edition has the same recovery image as an earlier one, so that serviced copy is reused.' -ForegroundColor Green
                             Add-ServicingResult -Image $WinReLabel -Package "KB$($script:SafeOsKb)" -Result 'Applied' -Detail 'Reused the recovery image serviced for an earlier edition'
                             Add-WimSizeSample -Label $WinReSizeLabel -Path $WinReWim
                             $WinReAfter = Get-WinReVersion -WinReWim $WinReWim
@@ -160,7 +160,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                     # Microsoft's procedure does: add the whole combined update, with its checkpoints staged beside
                                     # it. Only the stack is applicable to WinRE, and DISM usually ends with 0x8007007E, which
                                     # Microsoft documents as a known result that is safe to ignore.
-                                    Write-HostTimestamp '      This update carries no separate servicing stack file, so the cumulative update goes in to bring the recovery image''s servicing stack forward, as Microsoft''s procedure does.'
+                                    Write-HostTimestamp '      Adding the cumulative update to update the recovery image''s servicing stack, since this update has no separate servicing stack file.'
                                     $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($script:Lcu)[-1])"))
                                     Add-UpdateGroup -MountDir $WinReMount -Group @($script:Lcu) -Label 'cumulative update (for the servicing stack)' -ImageLabel $WinReLabel -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward. DISM ended with 0x8007007E, a known result Microsoft says to ignore' | Out-Null
                                 }
@@ -212,7 +212,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 # Committing would ship an image DISM has said is broken, which is worse than an unpatched one.
                 if ($script:ImageUnserviceable) {
                     $script:ServicingFailures++
-                    Write-HostTimestamp "    DISM left index $Index ($EditionName) unserviceable, so it is being discarded. This edition ships exactly as the source media had it, with no updates or drivers added." -ForegroundColor Yellow
+                    Write-HostTimestamp "    DISM left index $Index ($EditionName) unserviceable, so its changes are thrown away. This edition ships exactly as the source media had it, with no updates or drivers added." -ForegroundColor Yellow
                     Dismount-ImageDiscard -Path $MountDir | Out-Null
                     Set-ServicingResultDiscarded -Image @($InstallLabel, $WinReLabel)
                     if ($WinReBefore) { Add-WinReVersionSample -Label $WinReVersionLabel -Version $WinReBefore.Version }
@@ -223,7 +223,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 }
                 if (-not $script:InstallApplyOk) {
                     $script:ServicingFailures++
-                    Write-HostTimestamp "    Note: the cumulative update didn't apply to index $Index ($EditionName), so this edition kept its original patch level. The ISO will still build." -ForegroundColor DarkYellow
+                    Write-HostTimestamp "    The cumulative update didn't apply to index $Index ($EditionName), so this edition kept its original patch level. The ISO will still build." -ForegroundColor DarkYellow
                 }
 
                 # After the updates, so a driver is never superseded by an inbox one the cumulative update brings in.
@@ -306,7 +306,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     # index 2 leaves them matching the boot.wim that ships.
                     if ($script:ImageUnserviceable) {
                         $script:ServicingFailures++
-                        Write-HostTimestamp "    DISM left $BootLabel unserviceable, so it is being discarded and ships as the source media had it." -ForegroundColor Yellow
+                        Write-HostTimestamp "    DISM left $BootLabel unserviceable, so its changes are thrown away and it ships as the source media had it." -ForegroundColor Yellow
                         Dismount-ImageDiscard -Path $MountDir | Out-Null
                         Set-ServicingResultDiscarded -Image @($BootLabel)
                         return
@@ -383,7 +383,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     Write-HostTimestamp ('  boot.wim: {0:N0} MB -> {1:N0} MB (saved {2:N0} MB).' -f $BeforeMB, $AfterMB, ($BeforeMB - $AfterMB)) -ForegroundColor Green
                 }
                 catch {
-                    Write-HostTimestamp "  Re-export failed: $($_.Exception.Message). The serviced boot.wim is used as-is." -ForegroundColor Yellow
+                    Write-HostTimestamp "  Re-export failed: $($_.Exception.Message). The serviced boot.wim is used as it is." -ForegroundColor Yellow
                     Remove-Item -LiteralPath $TempBoot -Force -ErrorAction SilentlyContinue
                 }
             }
