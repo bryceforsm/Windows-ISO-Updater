@@ -93,7 +93,7 @@ function Get-WindowsIsoUrl {
     }
 
     if (-not $Url) {
-        Write-HostTimestamp "  Fido did not return a download URL after $Attempts attempt(s). Microsoft may have changed its download page, throttled this IP address, or the requested release/language is unavailable." -ForegroundColor Red
+        Write-HostTimestamp "  Fido did not return a download URL after $Attempts attempt(s). Microsoft may have changed its download page, throttled this IP address, or the requested release or language is unavailable." -ForegroundColor Red
 
         # Fido explains the real reason on its own output (rate limiting, unknown release, HTTP errors), so
         # show it rather than leaving the user with only the generic message above.
@@ -226,7 +226,7 @@ function Get-IsoViaMct {
     Write-HostLog 'This script waits until the Media Creation Tool closes, then continues on its own.' -ForegroundColor Cyan
     Write-Host ''
     if ($Unattended -or $SkipInteractive) {
-        Write-HostTimestamp '  Note: the Media Creation Tool has no unattended ISO mode, so this step needs someone at the keyboard.' -ForegroundColor Yellow
+        Write-HostTimestamp '  The Media Creation Tool has no unattended ISO mode, so this step needs someone at the keyboard.' -ForegroundColor Yellow
     }
 
     $Existing = @(Get-ChildItem -Path $DownloadDir -Filter '*.iso' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })

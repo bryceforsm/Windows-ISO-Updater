@@ -16,7 +16,7 @@ if ($RecoveryIsoOnly -and -not $Unattended -and -not $SkipInteractive -and -not 
     Write-Host ''
     $Confirm = Read-Host "Type 'Y' to continue, or anything else to cancel"
     if ($Confirm -notin @('Y', 'y', 'Yes', 'yes')) {
-        Write-HostTimestamp 'Operation cancelled by user.' -ForegroundColor Yellow
+        Write-HostTimestamp 'Cancelled. Nothing was changed.' -ForegroundColor Yellow
         Stop-RunLogging | Out-Null
         exit 0
     }
@@ -29,19 +29,19 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
     }
     elseif ($script:EffectiveServer) {
         Write-HostLog "  - Use the Windows Server ISO it finds in the download folder: $DlDir"
-        Write-HostLog "      NOTE: Server media cannot be downloaded automatically, so drop the ISO in that folder or re-run with -IsoPath." -ForegroundColor Yellow
+        Write-HostLog "      Note: Server media cannot be downloaded automatically, so drop the ISO in that folder or re-run with -IsoPath." -ForegroundColor Yellow
     }
     elseif ($UseFido) {
         Write-HostLog "  - Download the matching official Windows $WindowsVersion ISO from Microsoft (~8 GB)"
-        Write-HostLog "      TIP: Microsoft can rate-limit/block repeated ISO downloads. The script retries, and can then offer Microsoft's Media Creation Tool instead. To skip all that, download the ISO yourself and re-run with -IsoPath." -ForegroundColor Yellow
+        Write-HostLog "      Tip: Microsoft can rate-limit or block repeated ISO downloads. The script retries, and can then offer Microsoft's Media Creation Tool instead. To skip all that, download the ISO yourself and re-run with -IsoPath." -ForegroundColor Yellow
     }
     elseif ($UseMct) {
         Write-HostLog "  - Open Microsoft's Media Creation Tool so you can download the ISO with it (~8 GB)"
-        Write-HostLog "      NOTE: MCT has no headless mode, so you click through its last few pages and save the ISO into the download folder. The script waits, then picks it up." -ForegroundColor Yellow
+        Write-HostLog "      Note: MCT has no headless mode, so you click through its last few pages and save the ISO into the download folder. The script waits, then picks it up." -ForegroundColor Yellow
     }
     else {
         Write-HostLog "  - Use the ISO it finds in the download folder: $DlDir"
-        Write-HostLog "      NOTE: no ISO is downloaded automatically. Drop one into that folder or re-run with -IsoPath, or add -UseFido to have the script fetch one from Microsoft." -ForegroundColor Yellow
+        Write-HostLog "      Note: no ISO is downloaded automatically. Drop one into that folder or re-run with -IsoPath, or add -UseFido to have the script fetch one from Microsoft." -ForegroundColor Yellow
     }
     Write-HostLog "  - Extract it to $ExtractDir"
     if ($KeepEditions -and $KeepEditions.Count -gt 0) {
@@ -63,7 +63,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
             Write-HostLog "      (the cumulative update is skipped entirely if the image already has that build)"
             if ($ReapplyUpdates) {
                 Write-HostLog "  - Integrate every update even if the image already has it (-ReapplyUpdates)" -ForegroundColor Yellow
-                Write-HostLog "      WARNING: this may leave the media's Setup binaries mismatched with boot.wim, which can stop Windows 11 Setup Dynamic Update from completing" -ForegroundColor Yellow
+                Write-HostLog "      Warning: this may leave the media's Setup binaries mismatched with boot.wim, which can stop Windows 11 Setup Dynamic Update from completing" -ForegroundColor Yellow
             }
             else {
                 Write-HostLog "      (and if it does, the .NET update, Dynamic Updates and boot.wim are left untouched too)"
@@ -76,7 +76,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
             }
             if ($IgnoreOfflineUpdateCap) {
                 Write-HostLog "  - Ignore the offline update cap (-IgnoreOfflineUpdateCap): media past the end of support gets an Extended Security Update" -ForegroundColor Yellow
-                Write-HostLog "      WARNING: this will likely break the build. ESU updates refuse an offline image, and there is no workaround for that here" -ForegroundColor Yellow
+                Write-HostLog "      Warning: this will likely break the build. ESU updates refuse an offline image, and there is no workaround for that here" -ForegroundColor Yellow
             }
             if (-not $SkipSetupDU) { Write-HostLog "  - Download the latest Setup Dynamic Update and apply it to the media's sources folder" }
         }
@@ -120,7 +120,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
     Write-Host ""
     $Confirm = Read-Host "Type 'Y' to continue, or anything else to cancel"
     if ($Confirm -notin @('Y', 'y', 'Yes', 'yes')) {
-        Write-HostTimestamp 'Operation cancelled by user.' -ForegroundColor Yellow
+        Write-HostTimestamp 'Cancelled. Nothing was changed.' -ForegroundColor Yellow
         Stop-RunLogging | Out-Null
         exit 0
     }
@@ -169,7 +169,7 @@ if ($IsoPath) {
     if (Test-Path -LiteralPath $IsoPath -PathType Container) {
         $FolderIso = Find-SourceIso -Directory $IsoPath -Largest:$UseLargestIso
         if (-not $FolderIso) {
-            Write-HostTimestamp "-IsoPath '$IsoPath' is a folder, but it holds no .iso larger than 3 GB. The search is not recursive, so an ISO in a subfolder is not found. Cannot continue." -ForegroundColor Red
+            Write-HostTimestamp "-IsoPath '$IsoPath' is a folder, but it holds no .iso larger than 3 GB. The search is not recursive, so an ISO in a subfolder is not found. This run stops here." -ForegroundColor Red
             Stop-RunLogging | Out-Null
             exit 1
         }
@@ -182,7 +182,7 @@ if ($IsoPath) {
         Write-HostTimestamp "Using the provided ISO: $ResolvedIso" -ForegroundColor Green
     }
     else {
-        Write-HostTimestamp "The ISO path '$IsoPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The ISO path '$IsoPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -247,7 +247,7 @@ else {
         if ($UseMct) {
             $ResolvedIso = Get-IsoViaMct -Version $WindowsVersion -Language $Language -Architecture $WinInfo.Architecture -DownloadDir $DlDir
             if (-not $ResolvedIso) {
-                Write-HostTimestamp 'No ISO was produced with the Media Creation Tool. Cannot continue.' -ForegroundColor Red
+                Write-HostTimestamp 'No ISO was produced with the Media Creation Tool, so this run stops here.' -ForegroundColor Red
                 Stop-RunLogging | Out-Null
                 exit 1
             }
@@ -264,7 +264,7 @@ else {
             }
             if (-not $script:IsoUrl) {
                 if ($UseFido) {
-                    Write-HostTimestamp 'Could not obtain a download link. Microsoft may be rate-limiting/blocking your IP for repeated ISO requests.' -ForegroundColor Yellow
+                    Write-HostTimestamp 'Could not obtain a download link. Microsoft may be rate-limiting or blocking your IP for repeated ISO requests.' -ForegroundColor Yellow
                 }
 
                 # The Media Creation Tool uses different Microsoft endpoints, so it usually still works when
@@ -300,7 +300,7 @@ else {
 
             Invoke-Task -Description "Downloading the Windows $WindowsVersion ISO to $ResolvedIso ..." -ScriptBlock {
                 if (-not (Get-FileDownload -Url $script:IsoUrl -Destination $ResolvedIso)) {
-                    Write-HostTimestamp 'ISO download failed. Microsoft may be rate-limiting/blocking your IP for repeated ISO requests.' -ForegroundColor Red
+                    Write-HostTimestamp 'ISO download failed. Microsoft may be rate-limiting or blocking your IP for repeated ISO requests.' -ForegroundColor Red
                     Write-HostTimestamp 'Download the ISO yourself from https://www.microsoft.com/software-download and re-run with -IsoPath "C:\path\to\Windows.iso".' -ForegroundColor Yellow
                     Stop-RunLogging | Out-Null
                     exit 1

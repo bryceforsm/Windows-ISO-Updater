@@ -104,8 +104,8 @@ $WinInfo = Get-InstalledWindowsInfo
 $CloudPattern = '(?i)[\\/](My Drive|Google Drive|GoogleDrive|OneDrive|OneDrive - |Dropbox|iCloudDrive|Box)[\\/]'
 foreach ($Pair in @(@{ Name = 'Working folder'; Path = $WorkRoot }, @{ Name = 'Download folder'; Path = $DlDir }, @{ Name = 'Log folder'; Path = $LogDir })) {
     if ($Pair.Path -match $CloudPattern -or $Pair.Path -match '(?i)OneDrive') {
-        Write-HostTimestamp "WARNING: The $($Pair.Name.ToLower()) is on a cloud-synced path ($($Pair.Path))." -ForegroundColor Yellow
-        Write-HostTimestamp "  DISM cannot reliably service files that a cloud client streams/dehydrates. Use -WorkPath and -DownloadPath to point at a LOCAL disk (e.g. C:\WISO-Work)." -ForegroundColor Yellow
+        Write-HostTimestamp "The $($Pair.Name.ToLower()) is on a cloud-synced path ($($Pair.Path))." -ForegroundColor Yellow
+        Write-HostTimestamp "  DISM cannot reliably service files that a cloud client streams or dehydrates. Use -WorkPath and -DownloadPath to point at a LOCAL disk (e.g. C:\WISO-Work)." -ForegroundColor Yellow
     }
 }
 
@@ -114,7 +114,7 @@ foreach ($Dir in @($WorkRoot, $DlDir)) {
         if (-not (Test-Path $Dir)) { New-Item -ItemType Directory -Path $Dir -Force -ErrorAction Stop | Out-Null }
     }
     catch {
-        Write-HostTimestamp "Could not create the folder '$Dir': $($_.Exception.Message). Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "Could not create the folder '$Dir': $($_.Exception.Message). This run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -267,7 +267,7 @@ if (Test-RemotePath -Path $WorkRoot) {
 # during the build, so the working drive needs plenty of headroom.
 $FreeGB = Get-DriveFreeGB -Path $WorkRoot
 if ($null -eq $FreeGB) {
-    Write-HostTimestamp 'Could not determine free disk space on the working drive. Continuing with caution.' -ForegroundColor Yellow
+    Write-HostTimestamp 'Could not determine free disk space on the working drive. The free space check is skipped.' -ForegroundColor Yellow
 }
 else {
     Write-HostTimestamp "Free space on the working drive: $FreeGB GB"
@@ -279,7 +279,7 @@ else {
             Write-HostTimestamp "Less than $RequiredGB GB is free on the working drive, so a build could not run here as things stand." -ForegroundColor Yellow
         }
         else {
-            Write-HostTimestamp "CRITICAL: Less than $RequiredGB GB free on the working drive. Building a patched ISO needs a lot of scratch space. Free up space, choose another drive with -WorkPath, and try again." -ForegroundColor Red
+            Write-HostTimestamp "Less than $RequiredGB GB free on the working drive. Building a patched ISO needs a lot of scratch space. Free up space, choose another drive with -WorkPath, and try again." -ForegroundColor Red
             Stop-RunLogging | Out-Null
             exit 1
         }
@@ -352,7 +352,7 @@ $ResolvedUnattend = $null
 $UnattendText = $null
 if ($UnattendPath) {
     if (-not (Test-Path -LiteralPath $UnattendPath -PathType Leaf)) {
-        Write-HostTimestamp "The answer file '$UnattendPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The answer file '$UnattendPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -363,7 +363,7 @@ if ($UnattendPath) {
         $UnattendDoc.Load($ResolvedUnattend)
     }
     catch {
-        Write-HostTimestamp "The answer file '$ResolvedUnattend' is not valid XML: $($_.Exception.Message). Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The answer file '$ResolvedUnattend' is not valid XML: $($_.Exception.Message). This run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -373,10 +373,10 @@ if ($UnattendPath) {
     $script:UnattendHash = Get-TextSha256 -Text $UnattendText
     Write-HostTimestamp "Answer file    : $ResolvedUnattend" -ForegroundColor Green
     if ($UnattendDoc.DocumentElement.Name -ne 'unattend') {
-        Write-HostTimestamp "  Warning: the root element is <$($UnattendDoc.DocumentElement.Name)>, not <unattend>. Windows Setup will ignore this file." -ForegroundColor Yellow
+        Write-HostTimestamp "  The root element is <$($UnattendDoc.DocumentElement.Name)>, not <unattend>. Windows Setup will ignore this file." -ForegroundColor Yellow
     }
     if ($UnattendText -match '(?i)<(Password|AdministratorPassword|ProductKey)\b') {
-        Write-HostTimestamp '  NOTE: this answer file contains password/product key elements. Windows stores these in plain text or base64, and the finished ISO is not encrypted - anyone who can read the ISO can recover them.' -ForegroundColor Yellow
+        Write-HostTimestamp '  This answer file contains password or product key elements. Windows stores these in plain text or base64, and the finished ISO is not encrypted - anyone who can read the ISO can recover them.' -ForegroundColor Yellow
     }
     Write-Host $LineBreak
 }
@@ -387,7 +387,7 @@ if ($UnattendPath) {
 $ResolvedDriverPath = $null
 if ($DriverPath) {
     if (-not (Test-Path -LiteralPath $DriverPath -PathType Container)) {
-        Write-HostTimestamp "The driver folder '$DriverPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The driver folder '$DriverPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -422,7 +422,7 @@ if ($DriverPath) {
 $ResolvedExtraFiles = $null
 if ($ExtraFilesPath) {
     if (-not (Test-Path -LiteralPath $ExtraFilesPath -PathType Container)) {
-        Write-HostTimestamp "The extra files folder '$ExtraFilesPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The extra files folder '$ExtraFilesPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -431,7 +431,7 @@ if ($ExtraFilesPath) {
     # made before anything is extracted.
     $script:ExtraFileRecords = @(Get-FolderFileRecords -Path $ResolvedExtraFiles)
     if ($script:ExtraFileRecords.Count -eq 0) {
-        Write-HostTimestamp "The extra files folder '$ResolvedExtraFiles' is empty. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The extra files folder '$ResolvedExtraFiles' is empty, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }

@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.14   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.11.1   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.14'
+$ScriptVersion = '2026.12.11.1'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -1655,7 +1655,7 @@ function Test-FidoScript {
 
     # Catch the same thing hidden behind obfuscation rather than a plain command call.
     if ($Text -match '(?i)FromBase64String|-\s*Encoded\s*Command|\benc\b\s+[A-Za-z0-9+/=]{40,}') {
-        Write-HostTimestamp '  The downloaded Fido helper contains encoded/obfuscated code. Refusing to run it.' -ForegroundColor Red
+        Write-HostTimestamp '  The downloaded Fido helper contains encoded or obfuscated code. Refusing to run it.' -ForegroundColor Red
         return $false
     }
 
@@ -1758,7 +1758,7 @@ function Get-WindowsIsoUrl {
     }
 
     if (-not $Url) {
-        Write-HostTimestamp "  Fido did not return a download URL after $Attempts attempt(s). Microsoft may have changed its download page, throttled this IP address, or the requested release/language is unavailable." -ForegroundColor Red
+        Write-HostTimestamp "  Fido did not return a download URL after $Attempts attempt(s). Microsoft may have changed its download page, throttled this IP address, or the requested release or language is unavailable." -ForegroundColor Red
 
         # Fido explains the real reason on its own output (rate limiting, unknown release, HTTP errors), so
         # show it rather than leaving the user with only the generic message above.
@@ -1891,7 +1891,7 @@ function Get-IsoViaMct {
     Write-HostLog 'This script waits until the Media Creation Tool closes, then continues on its own.' -ForegroundColor Cyan
     Write-Host ''
     if ($Unattended -or $SkipInteractive) {
-        Write-HostTimestamp '  Note: the Media Creation Tool has no unattended ISO mode, so this step needs someone at the keyboard.' -ForegroundColor Yellow
+        Write-HostTimestamp '  The Media Creation Tool has no unattended ISO mode, so this step needs someone at the keyboard.' -ForegroundColor Yellow
     }
 
     $Existing = @(Get-ChildItem -Path $DownloadDir -Filter '*.iso' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
@@ -2276,7 +2276,7 @@ function Select-HotpatchBaselineEntry {
         Write-HostTimestamp "  The catalog has no KB$($Baseline.Kb) for this release." -ForegroundColor Yellow
     }
 
-    Write-HostTimestamp '  WARNING: the baseline could not be confirmed, so the newest security update from January, April, July or October is being used. A baseline Microsoft added outside those months would be missed.' -ForegroundColor Yellow
+    Write-HostTimestamp '  The baseline could not be confirmed, so the newest security update from January, April, July or October is being used. A baseline Microsoft added outside those months would be missed.' -ForegroundColor Yellow
     return @($Candidates | Where-Object { $_.Classification -eq 'Security Updates' -and (Test-IsHotpatchBaseline -Entry $_) })
 }
 
@@ -5026,7 +5026,7 @@ function Add-UpdateGroup {
 
         $Extra = if ($Group.Count -gt 1) { " (+$($Group.Count - 1) prior checkpoint file(s) staged alongside)" } else { '' }
         Write-HostTimestamp "      Applying ${Label}: $(Split-Path -Leaf $Target)$Extra"
-        Write-HostTimestamp '      Running DISM /Add-Package with the target as the sole package (this can take several minutes)...'
+        Write-HostTimestamp '      Running DISM /Add-Package (this can take several minutes)...'
         # Once a run, and only where the bar is drawn, since a log reader never sees it.
         if (-not $script:DismProgressNoteShown -and (Get-ConsoleWidth) -gt 0) {
             $script:DismProgressNoteShown = $true
@@ -5050,7 +5050,7 @@ function Add-UpdateGroup {
                 return $true
             }
             if ($Output -match '0x800f081e') {
-                Write-HostTimestamp '      Already present / not applicable - skipping.'
+                Write-HostTimestamp '      Already in the image, or not meant for it, so it is skipped.'
                 Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Skipped' -Detail 'Already present or not applicable (0x800F081E)' -Checkpoints $Checkpoints
                 return $true
             }
@@ -5123,7 +5123,7 @@ function Add-UpdateGroup {
         return $false
     }
     catch {
-        Write-HostTimestamp "      This package couldn't be staged/applied: $($_.Exception.Message)" -ForegroundColor DarkYellow
+        Write-HostTimestamp "      This package could not be prepared or applied: $($_.Exception.Message)" -ForegroundColor DarkYellow
         Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Group[$Group.Count - 1]) -Result 'Failed' -Detail $_.Exception.Message -Checkpoints $Checkpoints
         return $false
     }
@@ -6466,8 +6466,8 @@ $WinInfo = Get-InstalledWindowsInfo
 $CloudPattern = '(?i)[\\/](My Drive|Google Drive|GoogleDrive|OneDrive|OneDrive - |Dropbox|iCloudDrive|Box)[\\/]'
 foreach ($Pair in @(@{ Name = 'Working folder'; Path = $WorkRoot }, @{ Name = 'Download folder'; Path = $DlDir }, @{ Name = 'Log folder'; Path = $LogDir })) {
     if ($Pair.Path -match $CloudPattern -or $Pair.Path -match '(?i)OneDrive') {
-        Write-HostTimestamp "WARNING: The $($Pair.Name.ToLower()) is on a cloud-synced path ($($Pair.Path))." -ForegroundColor Yellow
-        Write-HostTimestamp "  DISM cannot reliably service files that a cloud client streams/dehydrates. Use -WorkPath and -DownloadPath to point at a LOCAL disk (e.g. C:\WISO-Work)." -ForegroundColor Yellow
+        Write-HostTimestamp "The $($Pair.Name.ToLower()) is on a cloud-synced path ($($Pair.Path))." -ForegroundColor Yellow
+        Write-HostTimestamp "  DISM cannot reliably service files that a cloud client streams or dehydrates. Use -WorkPath and -DownloadPath to point at a LOCAL disk (e.g. C:\WISO-Work)." -ForegroundColor Yellow
     }
 }
 
@@ -6476,7 +6476,7 @@ foreach ($Dir in @($WorkRoot, $DlDir)) {
         if (-not (Test-Path $Dir)) { New-Item -ItemType Directory -Path $Dir -Force -ErrorAction Stop | Out-Null }
     }
     catch {
-        Write-HostTimestamp "Could not create the folder '$Dir': $($_.Exception.Message). Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "Could not create the folder '$Dir': $($_.Exception.Message). This run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6629,7 +6629,7 @@ if (Test-RemotePath -Path $WorkRoot) {
 # during the build, so the working drive needs plenty of headroom.
 $FreeGB = Get-DriveFreeGB -Path $WorkRoot
 if ($null -eq $FreeGB) {
-    Write-HostTimestamp 'Could not determine free disk space on the working drive. Continuing with caution.' -ForegroundColor Yellow
+    Write-HostTimestamp 'Could not determine free disk space on the working drive. The free space check is skipped.' -ForegroundColor Yellow
 }
 else {
     Write-HostTimestamp "Free space on the working drive: $FreeGB GB"
@@ -6641,7 +6641,7 @@ else {
             Write-HostTimestamp "Less than $RequiredGB GB is free on the working drive, so a build could not run here as things stand." -ForegroundColor Yellow
         }
         else {
-            Write-HostTimestamp "CRITICAL: Less than $RequiredGB GB free on the working drive. Building a patched ISO needs a lot of scratch space. Free up space, choose another drive with -WorkPath, and try again." -ForegroundColor Red
+            Write-HostTimestamp "Less than $RequiredGB GB free on the working drive. Building a patched ISO needs a lot of scratch space. Free up space, choose another drive with -WorkPath, and try again." -ForegroundColor Red
             Stop-RunLogging | Out-Null
             exit 1
         }
@@ -6714,7 +6714,7 @@ $ResolvedUnattend = $null
 $UnattendText = $null
 if ($UnattendPath) {
     if (-not (Test-Path -LiteralPath $UnattendPath -PathType Leaf)) {
-        Write-HostTimestamp "The answer file '$UnattendPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The answer file '$UnattendPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6725,7 +6725,7 @@ if ($UnattendPath) {
         $UnattendDoc.Load($ResolvedUnattend)
     }
     catch {
-        Write-HostTimestamp "The answer file '$ResolvedUnattend' is not valid XML: $($_.Exception.Message). Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The answer file '$ResolvedUnattend' is not valid XML: $($_.Exception.Message). This run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6735,10 +6735,10 @@ if ($UnattendPath) {
     $script:UnattendHash = Get-TextSha256 -Text $UnattendText
     Write-HostTimestamp "Answer file    : $ResolvedUnattend" -ForegroundColor Green
     if ($UnattendDoc.DocumentElement.Name -ne 'unattend') {
-        Write-HostTimestamp "  Warning: the root element is <$($UnattendDoc.DocumentElement.Name)>, not <unattend>. Windows Setup will ignore this file." -ForegroundColor Yellow
+        Write-HostTimestamp "  The root element is <$($UnattendDoc.DocumentElement.Name)>, not <unattend>. Windows Setup will ignore this file." -ForegroundColor Yellow
     }
     if ($UnattendText -match '(?i)<(Password|AdministratorPassword|ProductKey)\b') {
-        Write-HostTimestamp '  NOTE: this answer file contains password/product key elements. Windows stores these in plain text or base64, and the finished ISO is not encrypted - anyone who can read the ISO can recover them.' -ForegroundColor Yellow
+        Write-HostTimestamp '  This answer file contains password or product key elements. Windows stores these in plain text or base64, and the finished ISO is not encrypted - anyone who can read the ISO can recover them.' -ForegroundColor Yellow
     }
     Write-Host $LineBreak
 }
@@ -6749,7 +6749,7 @@ if ($UnattendPath) {
 $ResolvedDriverPath = $null
 if ($DriverPath) {
     if (-not (Test-Path -LiteralPath $DriverPath -PathType Container)) {
-        Write-HostTimestamp "The driver folder '$DriverPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The driver folder '$DriverPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6784,7 +6784,7 @@ if ($DriverPath) {
 $ResolvedExtraFiles = $null
 if ($ExtraFilesPath) {
     if (-not (Test-Path -LiteralPath $ExtraFilesPath -PathType Container)) {
-        Write-HostTimestamp "The extra files folder '$ExtraFilesPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The extra files folder '$ExtraFilesPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6793,7 +6793,7 @@ if ($ExtraFilesPath) {
     # made before anything is extracted.
     $script:ExtraFileRecords = @(Get-FolderFileRecords -Path $ResolvedExtraFiles)
     if ($script:ExtraFileRecords.Count -eq 0) {
-        Write-HostTimestamp "The extra files folder '$ResolvedExtraFiles' is empty. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The extra files folder '$ResolvedExtraFiles' is empty, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -6823,7 +6823,7 @@ if ($RecoveryIsoOnly -and -not $Unattended -and -not $SkipInteractive -and -not 
     Write-Host ''
     $Confirm = Read-Host "Type 'Y' to continue, or anything else to cancel"
     if ($Confirm -notin @('Y', 'y', 'Yes', 'yes')) {
-        Write-HostTimestamp 'Operation cancelled by user.' -ForegroundColor Yellow
+        Write-HostTimestamp 'Cancelled. Nothing was changed.' -ForegroundColor Yellow
         Stop-RunLogging | Out-Null
         exit 0
     }
@@ -6836,19 +6836,19 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
     }
     elseif ($script:EffectiveServer) {
         Write-HostLog "  - Use the Windows Server ISO it finds in the download folder: $DlDir"
-        Write-HostLog "      NOTE: Server media cannot be downloaded automatically, so drop the ISO in that folder or re-run with -IsoPath." -ForegroundColor Yellow
+        Write-HostLog "      Note: Server media cannot be downloaded automatically, so drop the ISO in that folder or re-run with -IsoPath." -ForegroundColor Yellow
     }
     elseif ($UseFido) {
         Write-HostLog "  - Download the matching official Windows $WindowsVersion ISO from Microsoft (~8 GB)"
-        Write-HostLog "      TIP: Microsoft can rate-limit/block repeated ISO downloads. The script retries, and can then offer Microsoft's Media Creation Tool instead. To skip all that, download the ISO yourself and re-run with -IsoPath." -ForegroundColor Yellow
+        Write-HostLog "      Tip: Microsoft can rate-limit or block repeated ISO downloads. The script retries, and can then offer Microsoft's Media Creation Tool instead. To skip all that, download the ISO yourself and re-run with -IsoPath." -ForegroundColor Yellow
     }
     elseif ($UseMct) {
         Write-HostLog "  - Open Microsoft's Media Creation Tool so you can download the ISO with it (~8 GB)"
-        Write-HostLog "      NOTE: MCT has no headless mode, so you click through its last few pages and save the ISO into the download folder. The script waits, then picks it up." -ForegroundColor Yellow
+        Write-HostLog "      Note: MCT has no headless mode, so you click through its last few pages and save the ISO into the download folder. The script waits, then picks it up." -ForegroundColor Yellow
     }
     else {
         Write-HostLog "  - Use the ISO it finds in the download folder: $DlDir"
-        Write-HostLog "      NOTE: no ISO is downloaded automatically. Drop one into that folder or re-run with -IsoPath, or add -UseFido to have the script fetch one from Microsoft." -ForegroundColor Yellow
+        Write-HostLog "      Note: no ISO is downloaded automatically. Drop one into that folder or re-run with -IsoPath, or add -UseFido to have the script fetch one from Microsoft." -ForegroundColor Yellow
     }
     Write-HostLog "  - Extract it to $ExtractDir"
     if ($KeepEditions -and $KeepEditions.Count -gt 0) {
@@ -6870,7 +6870,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
             Write-HostLog "      (the cumulative update is skipped entirely if the image already has that build)"
             if ($ReapplyUpdates) {
                 Write-HostLog "  - Integrate every update even if the image already has it (-ReapplyUpdates)" -ForegroundColor Yellow
-                Write-HostLog "      WARNING: this may leave the media's Setup binaries mismatched with boot.wim, which can stop Windows 11 Setup Dynamic Update from completing" -ForegroundColor Yellow
+                Write-HostLog "      Warning: this may leave the media's Setup binaries mismatched with boot.wim, which can stop Windows 11 Setup Dynamic Update from completing" -ForegroundColor Yellow
             }
             else {
                 Write-HostLog "      (and if it does, the .NET update, Dynamic Updates and boot.wim are left untouched too)"
@@ -6883,7 +6883,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
             }
             if ($IgnoreOfflineUpdateCap) {
                 Write-HostLog "  - Ignore the offline update cap (-IgnoreOfflineUpdateCap): media past the end of support gets an Extended Security Update" -ForegroundColor Yellow
-                Write-HostLog "      WARNING: this will likely break the build. ESU updates refuse an offline image, and there is no workaround for that here" -ForegroundColor Yellow
+                Write-HostLog "      Warning: this will likely break the build. ESU updates refuse an offline image, and there is no workaround for that here" -ForegroundColor Yellow
             }
             if (-not $SkipSetupDU) { Write-HostLog "  - Download the latest Setup Dynamic Update and apply it to the media's sources folder" }
         }
@@ -6927,7 +6927,7 @@ if (-not $Unattended -and -not $SkipInteractive -and -not $ListEditions -and -no
     Write-Host ""
     $Confirm = Read-Host "Type 'Y' to continue, or anything else to cancel"
     if ($Confirm -notin @('Y', 'y', 'Yes', 'yes')) {
-        Write-HostTimestamp 'Operation cancelled by user.' -ForegroundColor Yellow
+        Write-HostTimestamp 'Cancelled. Nothing was changed.' -ForegroundColor Yellow
         Stop-RunLogging | Out-Null
         exit 0
     }
@@ -6976,7 +6976,7 @@ if ($IsoPath) {
     if (Test-Path -LiteralPath $IsoPath -PathType Container) {
         $FolderIso = Find-SourceIso -Directory $IsoPath -Largest:$UseLargestIso
         if (-not $FolderIso) {
-            Write-HostTimestamp "-IsoPath '$IsoPath' is a folder, but it holds no .iso larger than 3 GB. The search is not recursive, so an ISO in a subfolder is not found. Cannot continue." -ForegroundColor Red
+            Write-HostTimestamp "-IsoPath '$IsoPath' is a folder, but it holds no .iso larger than 3 GB. The search is not recursive, so an ISO in a subfolder is not found. This run stops here." -ForegroundColor Red
             Stop-RunLogging | Out-Null
             exit 1
         }
@@ -6989,7 +6989,7 @@ if ($IsoPath) {
         Write-HostTimestamp "Using the provided ISO: $ResolvedIso" -ForegroundColor Green
     }
     else {
-        Write-HostTimestamp "The ISO path '$IsoPath' does not exist. Cannot continue." -ForegroundColor Red
+        Write-HostTimestamp "The ISO path '$IsoPath' does not exist, so this run stops here." -ForegroundColor Red
         Stop-RunLogging | Out-Null
         exit 1
     }
@@ -7054,7 +7054,7 @@ else {
         if ($UseMct) {
             $ResolvedIso = Get-IsoViaMct -Version $WindowsVersion -Language $Language -Architecture $WinInfo.Architecture -DownloadDir $DlDir
             if (-not $ResolvedIso) {
-                Write-HostTimestamp 'No ISO was produced with the Media Creation Tool. Cannot continue.' -ForegroundColor Red
+                Write-HostTimestamp 'No ISO was produced with the Media Creation Tool, so this run stops here.' -ForegroundColor Red
                 Stop-RunLogging | Out-Null
                 exit 1
             }
@@ -7071,7 +7071,7 @@ else {
             }
             if (-not $script:IsoUrl) {
                 if ($UseFido) {
-                    Write-HostTimestamp 'Could not obtain a download link. Microsoft may be rate-limiting/blocking your IP for repeated ISO requests.' -ForegroundColor Yellow
+                    Write-HostTimestamp 'Could not obtain a download link. Microsoft may be rate-limiting or blocking your IP for repeated ISO requests.' -ForegroundColor Yellow
                 }
 
                 # The Media Creation Tool uses different Microsoft endpoints, so it usually still works when
@@ -7107,7 +7107,7 @@ else {
 
             Invoke-Task -Description "Downloading the Windows $WindowsVersion ISO to $ResolvedIso ..." -ScriptBlock {
                 if (-not (Get-FileDownload -Url $script:IsoUrl -Destination $ResolvedIso)) {
-                    Write-HostTimestamp 'ISO download failed. Microsoft may be rate-limiting/blocking your IP for repeated ISO requests.' -ForegroundColor Red
+                    Write-HostTimestamp 'ISO download failed. Microsoft may be rate-limiting or blocking your IP for repeated ISO requests.' -ForegroundColor Red
                     Write-HostTimestamp 'Download the ISO yourself from https://www.microsoft.com/software-download and re-run with -IsoPath "C:\path\to\Windows.iso".' -ForegroundColor Yellow
                     Stop-RunLogging | Out-Null
                     exit 1
@@ -7562,7 +7562,7 @@ if (-not (Test-Path -LiteralPath $InstallWimExtracted) -and (Test-Path -LiteralP
 }
 
 if (-not (Test-Path -LiteralPath $InstallWimExtracted)) {
-    Write-HostTimestamp 'No editable install.wim is present after extraction. Cannot continue.' -ForegroundColor Red
+    Write-HostTimestamp 'The extracted media has no install.wim to service, so this run stops here.' -ForegroundColor Red
     Stop-RunLogging | Out-Null
     exit 1
 }
@@ -7745,7 +7745,7 @@ else {
     if ($script:Lcu) {
         $UpdateGroups.Add(@($script:Lcu))
         if ($script:LcuReapplied) {
-            Write-HostTimestamp 'WARNING: -ReapplyUpdates is integrating updates into media that already carries them. This may leave the Setup binaries on the media mismatched with the ones inside boot.wim, which can stop Windows 11 Setup Dynamic Update from completing when imaging a computer with Windows 11.' -ForegroundColor Yellow
+            Write-HostTimestamp '-ReapplyUpdates is integrating updates into media that already carries them. This may leave the Setup binaries on the media mismatched with the ones inside boot.wim, which can stop Windows 11 Setup Dynamic Update from completing when imaging a computer with Windows 11.' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }
@@ -7759,7 +7759,7 @@ else {
         Write-Host $LineBreak
     }
     elseif ($script:LcuSkippedBaselineOnly) {
-        Write-HostTimestamp '  WARNING: no baseline cumulative update was found, so the image keeps the patch level of the source ISO. Supply the baseline package with -UpdatePath if that level is too old.' -ForegroundColor Yellow
+        Write-HostTimestamp '  No baseline cumulative update was found, so the image keeps the patch level of the source ISO. Supply the baseline package with -UpdatePath if that level is too old.' -ForegroundColor Yellow
         Write-Host $LineBreak
     }
     else {
@@ -7826,7 +7826,7 @@ else {
             }
         }
         else {
-            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, WinRE is patched with the Safe OS update, not the LCU).' -ForegroundColor Yellow
+            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so the recovery image (WinRE) stays as the media shipped it.' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }
@@ -7948,7 +7948,7 @@ else {
 $UnservicedKept = @($KeepIndexes | Where-Object { $ServiceIndexes -notcontains $_ })
 if ($UnservicedKept.Count -gt 0 -and -not $SkipUpdates) {
     $UnservicedNames = $InstallImages | Where-Object { $UnservicedKept -contains [int]$_.ImageIndex } | ForEach-Object { $_.ImageName }
-    Write-HostTimestamp "Warning: these editions stay in the ISO but will NOT be updated, so installing them gives an unpatched Windows: $($UnservicedNames -join ', ')" -ForegroundColor Yellow
+    Write-HostTimestamp "These editions stay in the ISO but will NOT be updated, so installing them gives an unpatched Windows: $($UnservicedNames -join ', ')" -ForegroundColor Yellow
     Write-HostTimestamp '  Drop -Edition (or add them to -KeepEditions) so every edition left in the ISO is serviced.' -ForegroundColor Yellow
     Write-Host $LineBreak
 }
@@ -7998,7 +7998,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                         # Seconds spent here buy skipping a whole mount, /ResetBase and re-export below.
                         $WinReSourceHash = Get-Sha256 -Path $WinReWim
                         if (Copy-CachedWinReImage -WinReWim $WinReWim -SourceHash $WinReSourceHash) {
-                            Write-HostTimestamp '    This edition ships the recovery image an earlier one was serviced from, so the serviced copy goes straight in.' -ForegroundColor Green
+                            Write-HostTimestamp '    This edition has the same recovery image as an earlier one, so that serviced copy is reused.' -ForegroundColor Green
                             Add-ServicingResult -Image $WinReLabel -Package "KB$($script:SafeOsKb)" -Result 'Applied' -Detail 'Reused the recovery image serviced for an earlier edition'
                             Add-WimSizeSample -Label $WinReSizeLabel -Path $WinReWim
                             $WinReAfter = Get-WinReVersion -WinReWim $WinReWim
@@ -8028,7 +8028,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                     # Microsoft's procedure does: add the whole combined update, with its checkpoints staged beside
                                     # it. Only the stack is applicable to WinRE, and DISM usually ends with 0x8007007E, which
                                     # Microsoft documents as a known result that is safe to ignore.
-                                    Write-HostTimestamp '      This update carries no separate servicing stack file, so the cumulative update goes in to bring the recovery image''s servicing stack forward, as Microsoft''s procedure does.'
+                                    Write-HostTimestamp '      Adding the cumulative update to update the recovery image''s servicing stack, since this update has no separate servicing stack file.'
                                     $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($script:Lcu)[-1])"))
                                     Add-UpdateGroup -MountDir $WinReMount -Group @($script:Lcu) -Label 'cumulative update (for the servicing stack)' -ImageLabel $WinReLabel -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward. DISM ended with 0x8007007E, a known result Microsoft says to ignore' | Out-Null
                                 }
@@ -8080,7 +8080,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 # Committing would ship an image DISM has said is broken, which is worse than an unpatched one.
                 if ($script:ImageUnserviceable) {
                     $script:ServicingFailures++
-                    Write-HostTimestamp "    DISM left index $Index ($EditionName) unserviceable, so it is being discarded. This edition ships exactly as the source media had it, with no updates or drivers added." -ForegroundColor Yellow
+                    Write-HostTimestamp "    DISM left index $Index ($EditionName) unserviceable, so its changes are thrown away. This edition ships exactly as the source media had it, with no updates or drivers added." -ForegroundColor Yellow
                     Dismount-ImageDiscard -Path $MountDir | Out-Null
                     Set-ServicingResultDiscarded -Image @($InstallLabel, $WinReLabel)
                     if ($WinReBefore) { Add-WinReVersionSample -Label $WinReVersionLabel -Version $WinReBefore.Version }
@@ -8091,7 +8091,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 }
                 if (-not $script:InstallApplyOk) {
                     $script:ServicingFailures++
-                    Write-HostTimestamp "    Note: the cumulative update didn't apply to index $Index ($EditionName), so this edition kept its original patch level. The ISO will still build." -ForegroundColor DarkYellow
+                    Write-HostTimestamp "    The cumulative update didn't apply to index $Index ($EditionName), so this edition kept its original patch level. The ISO will still build." -ForegroundColor DarkYellow
                 }
 
                 # After the updates, so a driver is never superseded by an inbox one the cumulative update brings in.
@@ -8174,7 +8174,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     # index 2 leaves them matching the boot.wim that ships.
                     if ($script:ImageUnserviceable) {
                         $script:ServicingFailures++
-                        Write-HostTimestamp "    DISM left $BootLabel unserviceable, so it is being discarded and ships as the source media had it." -ForegroundColor Yellow
+                        Write-HostTimestamp "    DISM left $BootLabel unserviceable, so its changes are thrown away and it ships as the source media had it." -ForegroundColor Yellow
                         Dismount-ImageDiscard -Path $MountDir | Out-Null
                         Set-ServicingResultDiscarded -Image @($BootLabel)
                         return
@@ -8251,7 +8251,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     Write-HostTimestamp ('  boot.wim: {0:N0} MB -> {1:N0} MB (saved {2:N0} MB).' -f $BeforeMB, $AfterMB, ($BeforeMB - $AfterMB)) -ForegroundColor Green
                 }
                 catch {
-                    Write-HostTimestamp "  Re-export failed: $($_.Exception.Message). The serviced boot.wim is used as-is." -ForegroundColor Yellow
+                    Write-HostTimestamp "  Re-export failed: $($_.Exception.Message). The serviced boot.wim is used as it is." -ForegroundColor Yellow
                     Remove-Item -LiteralPath $TempBoot -Force -ErrorAction SilentlyContinue
                 }
             }
@@ -8403,7 +8403,7 @@ if (($UpdateGroups.Count -gt 0) -or $TrimNeeded -or $CompressEsd) {
             }
         }
         catch {
-            Write-HostTimestamp "  Export failed: $($_.Exception.Message). The original serviced install.wim will be used as-is." -ForegroundColor Yellow
+            Write-HostTimestamp "  Export failed: $($_.Exception.Message). The original serviced install.wim will be used as it is." -ForegroundColor Yellow
             Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue
         }
     }
@@ -8424,7 +8424,7 @@ if ($ResolvedUnattend) {
         Copy-Item -LiteralPath $ResolvedUnattend -Destination $UnattendDest -Force -ErrorAction Stop
         Write-HostTimestamp '  Added autounattend.xml to the root of the media.' -ForegroundColor Green
         if (($TrimNeeded -or $script:EsdPreTrimmed) -and $UnattendText -match '(?i)/IMAGE/INDEX') {
-            Write-HostTimestamp '  Warning: the answer file selects the edition by /IMAGE/INDEX, but install.wim was renumbered when the other editions were removed. Switch it to /IMAGE/NAME, or use -KeepAllEditions, if Setup cannot find the edition.' -ForegroundColor Yellow
+            Write-HostTimestamp '  The answer file selects the edition by /IMAGE/INDEX, but install.wim was renumbered when the other editions were removed. Switch it to /IMAGE/NAME, or use -KeepAllEditions, if Setup cannot find the edition.' -ForegroundColor Yellow
         }
     }
 }
@@ -8479,18 +8479,18 @@ if ($ResolvedExtraFiles) {
         # Replacing one of these throws away everything this run just spent an hour producing.
         $Serviced = @($script:ExtraFileOverwrites | Where-Object { $_ -match '(?i)^sources\\(install|boot)\.(wim|esd)$' })
         if ($Serviced.Count -gt 0) {
-            Write-HostTimestamp "  WARNING: $($Serviced -join ', ') came from your folder, so the ISO ships YOUR image, not the one this run serviced. The updates and drivers applied above are not in the finished ISO." -ForegroundColor Red
+            Write-HostTimestamp "  $($Serviced -join ', ') came from your folder, so the ISO ships YOUR image, not the one this run serviced. The updates and drivers applied above are not in the finished ISO." -ForegroundColor Red
         }
         $SetupFiles = @($script:ExtraFileOverwrites | Where-Object { $_ -match '(?i)^(sources\\setup(host)?\.exe|boot\\|efi\\|bootmgr)' })
         if ($SetupFiles.Count -gt 0) {
-            Write-HostTimestamp '  Warning: boot or Setup files were replaced. Windows Setup fails if those do not match the version inside boot.wim, and the wrong boot sector makes the ISO unbootable.' -ForegroundColor Yellow
+            Write-HostTimestamp '  Boot or Setup files were replaced. Windows Setup fails if those do not match the version inside boot.wim, and the wrong boot sector makes the ISO unbootable.' -ForegroundColor Yellow
         }
         if ($script:ExtraFileOverwrites -contains 'autounattend.xml') {
-            Write-HostTimestamp '  Note: autounattend.xml was replaced, so your folder''s copy is on the ISO rather than the one -UnattendPath supplied.' -ForegroundColor Yellow
+            Write-HostTimestamp '  autounattend.xml was replaced, so your folder''s copy is on the ISO rather than the one -UnattendPath supplied.' -ForegroundColor Yellow
         }
     }
     if (-not $SkipTattoo -and @($script:ExtraFileOverwrites | Where-Object { $_ -match '(?i)^WISO-Build\\' }).Count -gt 0) {
-        Write-HostTimestamp '  Note: files under \WISO-Build are about to be replaced by the build record. Pass -SkipTattoo to keep yours.' -ForegroundColor Yellow
+        Write-HostTimestamp '  Files under \WISO-Build are about to be replaced by the build record. Pass -SkipTattoo to keep yours.' -ForegroundColor Yellow
         Write-Host $LineBreak
     }
 }
