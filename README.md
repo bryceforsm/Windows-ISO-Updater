@@ -50,6 +50,9 @@ flowchart LR
 
 The updates don't just go into the Windows image. Windows Setup (`boot.wim`) and the recovery environment get theirs too, which is easy to miss when you do this by hand, and the .NET update and Setup's dynamic update come along by default.
 
+> [!IMPORTANT]
+> Updating Windows media isn't a fixed recipe. Microsoft changes how it packages and releases updates from month to month, and differently for each version of Windows, so the right steps for one month's Windows 11 ISO aren't always right for the next, or for Windows Server. This tool does its best to automate that, but a new month can bring a change it doesn't handle yet. When that happens, the tool's own update process changes to keep up: a new release may apply updates in a different order, to different images, or in a different way than the release before it, so a build can come out differently after you update the tool even when your ISO and settings haven't changed. The [Change Log](CHANGELOG.md) says what changed and why. Install from each new ISO once, in a virtual machine or on a spare PC, before you rely on it. If a build or an install goes wrong, [check for a newer release](https://github.com/bryceforsm/Windows-ISO-Updater/releases/latest) first, because fixes for those changes land there. If the newest release still has the problem, [report it](#reporting-a-problem).
+
 ## What You Get
 
 **Your PC is left alone.** All the work happens in a working folder, `C:\WISO-Work` unless you choose another, and never on the Windows you're running. The tool only touches the rest of the system when you ask it to: installing the ADK with `-InstallAdk`, creating a scheduled task with `-RegisterScheduledTask`, or excluding its folders from Defender with `-ExcludeWorkPathFromDefender`, which it undoes when the run ends. The one exception is a stuck DISM mount it can't release, which it clears up with a one-time task at the next restart.
