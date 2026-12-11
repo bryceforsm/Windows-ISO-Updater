@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.11   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.12   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.11'
+$ScriptVersion = '2026.12.10.12'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -4415,9 +4415,8 @@ function Format-DismProgressDetail {
     return $Taken
 }
 
-# Whether boot.wim's SetupHost.exe can replace the one on the media: only when it is the same build as the Setup
-# engine (SetupCore.dll) it will run against. Media with no engine DLL to compare against keeps Microsoft's rule
-# of always copying it.
+# Whether the media's SetupHost.exe is the same build as the Setup engine (SetupCore.dll) it will run against, checked
+# after Sync-SetupEngine. Nothing to compare against counts as a match.
 function Test-SetupHostFitsEngine {
     param(
         [version]$SetupHost,
@@ -4425,6 +4424,45 @@ function Test-SetupHostFitsEngine {
     )
     if (-not $Engine -or -not $SetupHost) { return $true }
     return $SetupHost -eq $Engine
+}
+
+# Whether a file from boot.wim should replace the media's copy: only when it is a newer version, so a Setup Dynamic
+# Update from the same month (the same build) is left alone and nothing is ever downgraded. A file without a version
+# to compare is never replaced.
+function Test-NewerFileVersion {
+    param(
+        [version]$Source,
+        [version]$Destination
+    )
+    if (-not $Source -or -not $Destination) { return $false }
+    return $Source -gt $Destination
+}
+
+# Brings the media's Setup engine up to the build of the one inside boot.wim index 2: every .exe, .dll and .mui under
+# -From (boot.wim's sources folder) whose copy under -To is an older version replaces it. Files only one side has are
+# left alone, as are files with no version, such as the compatibility data the Setup DU brings. The .mui files go too,
+# because a resource file has to match the DLL it belongs to. Returns the relative paths it replaced.
+function Sync-SetupEngine {
+    param(
+        [Parameter(Mandatory)][string]$From,
+        [Parameter(Mandatory)][string]$To,
+        # Reads a file's version. A parameter so the tests can stand in for real binaries.
+        [scriptblock]$GetVersion = { param($Path) (Get-Item -LiteralPath $Path).VersionInfo.FileVersionRaw }
+    )
+    $Replaced = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $From) -or -not (Test-Path -LiteralPath $To)) { return $Replaced.ToArray() }
+    $Base = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($File in @(Get-ChildItem -LiteralPath $From -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($File.Extension -notin '.exe', '.dll', '.mui') { continue }
+        $Relative = $File.FullName.Substring($Base.Length + 1)
+        $Dest = Join-Path -Path $To -ChildPath $Relative
+        if (-not (Test-Path -LiteralPath $Dest -PathType Leaf)) { continue }
+        if (-not (Test-NewerFileVersion -Source (& $GetVersion $File.FullName) -Destination (& $GetVersion $Dest))) { continue }
+        Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $File.FullName -Destination $Dest -Force -ErrorAction SilentlyContinue
+        $Replaced.Add($Relative)
+    }
+    return $Replaced.ToArray()
 }
 
 # The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
@@ -8074,9 +8112,9 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
     }
 
     # 2) Apply the Setup Dynamic Update to the media's sources folder. This refreshes the loose Windows
-    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then
-    # overwrites setup.exe from the serviced boot.wim, matching Microsoft's documented order, and setuphost.exe
-    # too when it is the same build as the Setup engine this leaves behind.
+    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then brings the
+    # Setup engine up to the serviced boot.wim's build, setup.exe and setuphost.exe included, after Microsoft's
+    # documented order.
     if ($script:SetupDu) {
         Invoke-Task -Description 'Applying the Setup Dynamic Update to the media sources folder...' -ScriptBlock {
             $MediaSources = Join-Path $ExtractDir 'sources'
@@ -8161,6 +8199,12 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                 Write-HostTimestamp "      $($Item.From) was not found in boot.wim index 2." -ForegroundColor Yellow
                             }
                         }
+                        # The whole Setup engine as well, not just setup.exe and setuphost.exe, so the media's copy can be
+                        # brought to the same build (see Sync-SetupEngine).
+                        $EngineSource = Join-Path $MountDir 'sources'
+                        if (Test-Path -LiteralPath $EngineSource) {
+                            Copy-Item -LiteralPath $EngineSource -Destination (Join-Path $SetupStage 'sources') -Recurse -Force -ErrorAction SilentlyContinue
+                        }
                     }
 
                     Save-MountedImage -Path $MountDir
@@ -8213,27 +8257,29 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 return
             }
             $MediaSources = Join-Path $ExtractDir 'sources'
-            foreach ($Name in @('setup.exe', 'setuphost.exe')) {
-                $Staged = Join-Path $SetupStage $Name
-                if (Test-Path -LiteralPath $Staged) {
-                    $Dest = Join-Path $MediaSources $Name
-                    # The new Setup copies sources\ to the target disk and runs SetupHost.exe from there against the
-                    # engine DLLs beside it, so it has to be the same build as them. A Setup DU from the LCU's month
-                    # makes them match anyway, but when Microsoft skips a month the newest DU is older than boot.wim,
-                    # and a newer SetupHost.exe over its engine fails with a bare "Windows 11 installation has failed".
-                    if ($Name -eq 'setuphost.exe') {
-                        $EngineDll = Join-Path $MediaSources 'SetupCore.dll'
-                        $HostVersion = (Get-Item -LiteralPath $Staged).VersionInfo.FileVersionRaw
-                        $EngineVersion = if (Test-Path -LiteralPath $EngineDll) { (Get-Item -LiteralPath $EngineDll).VersionInfo.FileVersionRaw } else { $null }
-                        if (-not (Test-SetupHostFitsEngine -SetupHost $HostVersion -Engine $EngineVersion)) {
-                            Write-HostTimestamp "  Kept sources\setuphost.exe as it is: boot.wim's is $HostVersion, but the Setup engine beside it is $EngineVersion, and the two must be the same build."
-                            Add-ServicingResult -Image 'media sources folder' -Package 'setuphost.exe from boot.wim' -Result 'Skipped' -Detail "Build $HostVersion does not match the Setup engine ($EngineVersion), usually a Setup Dynamic Update older than the cumulative update"
-                            continue
-                        }
-                    }
-                    if (Test-Path -LiteralPath $Dest) { Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }
-                    Copy-Item -LiteralPath $Staged -Destination $Dest -Force -ErrorAction SilentlyContinue
-                    Write-HostTimestamp "  Replaced sources\$Name." -ForegroundColor Green
+            # Setup checks two things against sources\setuphost.exe. Started from boot.wim, it wants the media's Setup
+            # files to be its own build, or it reports "A media driver your computer needs is missing". After it
+            # copies sources\ to the target disk, it runs setuphost.exe there against the engine DLLs beside it, which
+            # must be the same build, or it fails with a bare "Windows 11 installation has failed". A Setup DU from the
+            # LCU's month satisfies both. When Microsoft skips a month the newest DU is older than boot.wim, so every
+            # engine file boot.wim has a newer copy of is brought up to it, not just setup.exe and setuphost.exe.
+            $Synced = @(Sync-SetupEngine -From (Join-Path $SetupStage 'sources') -To $MediaSources)
+            if ($Synced.Count -gt 0) {
+                $Build = (Get-Item -LiteralPath (Join-Path $SetupStage 'setup.exe')).VersionInfo.FileVersionRaw
+                Write-HostTimestamp "  Brought $($Synced.Count) Setup file(s) in sources\ up to boot.wim's build, $Build." -ForegroundColor Green
+                Write-CMTraceLog -Message "Setup files replaced from boot.wim: $($Synced -join ', ')"
+                Add-ServicingResult -Image 'media sources folder' -Package "$($Synced.Count) Setup file(s) from boot.wim" -Result 'Applied' -Detail "Brought up to $Build"
+            }
+            else {
+                Write-HostTimestamp "  The Setup files in sources\ are already at boot.wim's build."
+            }
+            $HostFile = Join-Path $MediaSources 'setuphost.exe'
+            $EngineDll = Join-Path $MediaSources 'SetupCore.dll'
+            if ((Test-Path -LiteralPath $HostFile) -and (Test-Path -LiteralPath $EngineDll)) {
+                $HostVersion = (Get-Item -LiteralPath $HostFile).VersionInfo.FileVersionRaw
+                $EngineVersion = (Get-Item -LiteralPath $EngineDll).VersionInfo.FileVersionRaw
+                if (-not (Test-SetupHostFitsEngine -SetupHost $HostVersion -Engine $EngineVersion)) {
+                    Write-HostTimestamp "  sources\setuphost.exe ($HostVersion) and SetupCore.dll ($EngineVersion) are still different builds, so Windows Setup started from this media may fail." -ForegroundColor Yellow
                 }
             }
 

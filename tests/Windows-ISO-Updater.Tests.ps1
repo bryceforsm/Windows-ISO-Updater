@@ -5,7 +5,7 @@ BeforeAll {
     $Ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $ScriptFile).Path, [ref]$null, [ref]$null)
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
-        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue', 'Test-SetupHostFitsEngine',
+        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue', 'Test-SetupHostFitsEngine', 'Sync-SetupEngine', 'Test-NewerFileVersion',
         'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
@@ -1045,6 +1045,67 @@ Describe 'Remove-ImageResidue without -StripImageResidue' {
         $script:Console.Count | Should -Be 1
         $script:Console[0] | Should -Match 'Windows\.old'
         Test-Path (Join-Path $script:Mount 'Windows.old') | Should -BeTrue
+    }
+}
+
+Describe 'Sync-SetupEngine' {
+    BeforeAll {
+        # Each fake binary holds its own version as text, which the stand-in reader returns.
+        $script:ReadVersion = { param($Path) [version](Get-Content -LiteralPath $Path -Raw).Trim() }
+        function New-FakeFile { param($Root, $Relative, $Version) $Path = Join-Path $Root $Relative; New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null; Set-Content -LiteralPath $Path -Value $Version -NoNewline }
+    }
+
+    BeforeEach {
+        $script:Boot = Join-Path $TestDrive "boot_$([guid]::NewGuid().ToString('N'))"
+        $script:Media = Join-Path $TestDrive "media_$([guid]::NewGuid().ToString('N'))"
+        # December 2026: boot.wim at 10251, the media's engine from October's Setup DU at 9685.
+        New-FakeFile $script:Boot 'SetupHost.exe' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'SetupCore.dll' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'en-us\SetupCore.dll.mui' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'wimgapi.dll' '10.0.26100.10251'
+        New-FakeFile $script:Media 'SetupHost.exe' '10.0.26100.9685'
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.9685'
+        New-FakeFile $script:Media 'en-us\SetupCore.dll.mui' '10.0.26100.9685'
+        New-FakeFile $script:Media 'Facilitator.dll' '10.0.26100.9685'
+    }
+
+    It 'brings every older engine file up to boot.wim''s build, resource files included' {
+        $Replaced = Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion
+        $Replaced | Sort-Object | Should -Be @('en-us\SetupCore.dll.mui', 'SetupCore.dll', 'SetupHost.exe')
+        Get-Content (Join-Path $script:Media 'SetupHost.exe') -Raw | Should -Be '10.0.26100.10251'
+        Get-Content (Join-Path $script:Media 'en-us\SetupCore.dll.mui') -Raw | Should -Be '10.0.26100.10251'
+    }
+
+    It 'adds nothing the media does not have, and leaves files only the media has alone' {
+        Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion | Out-Null
+        Test-Path (Join-Path $script:Media 'wimgapi.dll') | Should -BeFalse
+        Get-Content (Join-Path $script:Media 'Facilitator.dll') -Raw | Should -Be '10.0.26100.9685'
+    }
+
+    It 'changes nothing when a same-month Setup DU already matches boot.wim' {
+        New-FakeFile $script:Media 'SetupHost.exe' '10.0.26100.10251'
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.10251'
+        New-FakeFile $script:Media 'en-us\SetupCore.dll.mui' '10.0.26100.10251'
+        @(Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion).Count | Should -Be 0
+    }
+
+    It 'never downgrades a newer file on the media' {
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.10300'
+        Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion | Should -Not -Contain 'SetupCore.dll'
+        Get-Content (Join-Path $script:Media 'SetupCore.dll') -Raw | Should -Be '10.0.26100.10300'
+    }
+}
+
+Describe 'Test-NewerFileVersion' {
+    It 'is true only for a strictly newer version' {
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination '10.0.26100.9685' | Should -BeTrue
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination '10.0.26100.10251' | Should -BeFalse
+        Test-NewerFileVersion -Source '10.0.26100.9685' -Destination '10.0.26100.10251' | Should -BeFalse
+    }
+
+    It 'never replaces a file with no version to compare' {
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination $null | Should -BeFalse
+        Test-NewerFileVersion -Source $null -Destination '10.0.26100.9685' | Should -BeFalse
     }
 }
 

@@ -38,9 +38,8 @@ function Format-DismProgressDetail {
     return $Taken
 }
 
-# Whether boot.wim's SetupHost.exe can replace the one on the media: only when it is the same build as the Setup
-# engine (SetupCore.dll) it will run against. Media with no engine DLL to compare against keeps Microsoft's rule
-# of always copying it.
+# Whether the media's SetupHost.exe is the same build as the Setup engine (SetupCore.dll) it will run against, checked
+# after Sync-SetupEngine. Nothing to compare against counts as a match.
 function Test-SetupHostFitsEngine {
     param(
         [version]$SetupHost,
@@ -48,6 +47,45 @@ function Test-SetupHostFitsEngine {
     )
     if (-not $Engine -or -not $SetupHost) { return $true }
     return $SetupHost -eq $Engine
+}
+
+# Whether a file from boot.wim should replace the media's copy: only when it is a newer version, so a Setup Dynamic
+# Update from the same month (the same build) is left alone and nothing is ever downgraded. A file without a version
+# to compare is never replaced.
+function Test-NewerFileVersion {
+    param(
+        [version]$Source,
+        [version]$Destination
+    )
+    if (-not $Source -or -not $Destination) { return $false }
+    return $Source -gt $Destination
+}
+
+# Brings the media's Setup engine up to the build of the one inside boot.wim index 2: every .exe, .dll and .mui under
+# -From (boot.wim's sources folder) whose copy under -To is an older version replaces it. Files only one side has are
+# left alone, as are files with no version, such as the compatibility data the Setup DU brings. The .mui files go too,
+# because a resource file has to match the DLL it belongs to. Returns the relative paths it replaced.
+function Sync-SetupEngine {
+    param(
+        [Parameter(Mandatory)][string]$From,
+        [Parameter(Mandatory)][string]$To,
+        # Reads a file's version. A parameter so the tests can stand in for real binaries.
+        [scriptblock]$GetVersion = { param($Path) (Get-Item -LiteralPath $Path).VersionInfo.FileVersionRaw }
+    )
+    $Replaced = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $From) -or -not (Test-Path -LiteralPath $To)) { return $Replaced.ToArray() }
+    $Base = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($File in @(Get-ChildItem -LiteralPath $From -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($File.Extension -notin '.exe', '.dll', '.mui') { continue }
+        $Relative = $File.FullName.Substring($Base.Length + 1)
+        $Dest = Join-Path -Path $To -ChildPath $Relative
+        if (-not (Test-Path -LiteralPath $Dest -PathType Leaf)) { continue }
+        if (-not (Test-NewerFileVersion -Source (& $GetVersion $File.FullName) -Destination (& $GetVersion $Dest))) { continue }
+        Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $File.FullName -Destination $Dest -Force -ErrorAction SilentlyContinue
+        $Replaced.Add($Relative)
+    }
+    return $Replaced.ToArray()
 }
 
 # The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
