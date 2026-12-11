@@ -316,8 +316,9 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     if ([int]$BootImg.ImageIndex -eq 2) {
                         Add-ImageDrivers -MountDir $MountDir -InfFiles $script:DriverInfFiles -ImageLabel "boot.wim index 2 ($($BootImg.ImageName))" | Out-Null
                     }
-                    # /ResetBase as Microsoft's sample does for WinPE, so the re-export below has superseded components to leave behind.
-                    if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup', '/ResetBase' | Out-Null }
+                    # Without /ResetBase, as boot.wim has always been cleaned here, although Microsoft's sample uses it on
+                    # WinPE. The re-export below still takes back most of the space.
+                    if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup' | Out-Null }
                     Remove-ImageResidue -MountDir $MountDir
 
                     # Index 2 is the Windows Setup image. The cumulative update raises the version of the
