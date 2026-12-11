@@ -158,7 +158,7 @@ To build the newer release, start from media for that release. Pass a 25H2 ISO w
 
 Index 1 is serviced as well rather than index 2 alone. It is the repair and recovery environment launched from the media, and leaving two images inside one WIM at different patch levels is a configuration Microsoft neither ships nor tests.
 
-Both indexes get the servicing stack and the cumulative update, but not the .NET cumulative update. WinPE has no .NET Framework to patch, so Microsoft's procedure leaves it out, and offering it anyway only cost a package expansion per index for DISM to answer *not applicable* (`0x800f081e`). Both indexes are cleaned with `/StartComponentCleanup` before `boot.wim` is re-exported, but not with `/ResetBase`, although Microsoft's sample uses it on WinPE. A build that reset `boot.wim`'s base is suspected of making Windows Setup fail partway through installing, and the re-export takes back most of the space anyway.
+Both indexes get the servicing stack and the cumulative update, but not the .NET cumulative update. WinPE has no .NET Framework to patch, so Microsoft's procedure leaves it out, and offering it anyway only cost a package expansion per index for DISM to answer *not applicable* (`0x800f081e`). Both indexes are cleaned with `/StartComponentCleanup /ResetBase` before `boot.wim` is re-exported, as Microsoft's sample does for WinPE.
 
 ## What Windows Update Will Still Offer
 
