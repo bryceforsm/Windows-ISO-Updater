@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.6   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.7   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.6'
+$ScriptVersion = '2026.12.10.7'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -4407,7 +4407,10 @@ function Format-DismProgressDetail {
     }
     if ($Percent -lt 0) { return "Working ($Taken$(if ($Log) { ", $Log" }))" }
     if ($Unchanged.TotalSeconds -ge 60) {
-        return "$Taken, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds))))$(if ($Log) { ", $Log" }))"
+        # The log is the better sign of life, so when there is one it replaces how long the figure has stood still,
+        # which reads like a hang to anyone who does not know DISM's percentage stalls as a matter of course.
+        if ($Log) { return "$Taken, still working ($Log)" }
+        return "$Taken, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
     }
     return $Taken
 }
@@ -4599,7 +4602,7 @@ function Invoke-WatchedProcess {
             if ($null -ne $Percent) {
                 # Called out once it has sat long enough to look like a hang, as Format-DismProgressDetail does.
                 $Unchanged = (Get-Date) - $ShownAt
-                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
+                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
                 $Detail = if ($Stage -and $Amount) { "${Stage}: $Amount written, $Elapsed" }
                           elseif ($Stage) { "$Stage, $Elapsed" }
                           elseif ($Amount) { "$Amount written, $Elapsed" }

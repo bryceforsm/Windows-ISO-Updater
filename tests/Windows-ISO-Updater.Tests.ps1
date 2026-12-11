@@ -1044,16 +1044,16 @@ Describe 'Format-DismProgressDetail' {
     }
 
     It 'calls out a percentage that has not moved for a minute' {
-        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(400)) -Unchanged ([TimeSpan]::FromSeconds(185.4)) | Should -Be '6m 40s, still working (no change for 3m 05s)'
+        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(400)) -Unchanged ([TimeSpan]::FromSeconds(185.4)) | Should -Be '6m 40s, still working (at this percentage for 3m 05s)'
     }
 
     It 'says how recently DISM wrote to its log once the percentage has stalled' {
-        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(4.6)) | Should -Be '6m 25s, still working (no change for 5m 02s, log written 4s ago)'
-        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(190)) | Should -Be '6m 25s, still working (no change for 5m 02s, log written 3m 10s ago)'
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(4.6)) | Should -Be '6m 25s, still working (log written 4s ago)'
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(190)) | Should -Be '6m 25s, still working (log written 3m 10s ago)'
     }
 
     It 'says the log is being written when it grew within the last second' {
-        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(0.4)) | Should -Be '6m 25s, still working (no change for 5m 02s, log being written)'
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(0.4)) | Should -Be '6m 25s, still working (log being written)'
     }
 
     It 'leaves the log out while the percentage is moving' {
