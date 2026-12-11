@@ -1052,6 +1052,10 @@ Describe 'Format-DismProgressDetail' {
         Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(190)) | Should -Be '6m 25s, still working (no change for 5m 02s, log written 3m 10s ago)'
     }
 
+    It 'says the log is being written when it grew within the last second' {
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(0.4)) | Should -Be '6m 25s, still working (no change for 5m 02s, log being written)'
+    }
+
     It 'leaves the log out while the percentage is moving' {
         Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(95)) -Unchanged ([TimeSpan]::FromSeconds(20)) -LogAge ([TimeSpan]::FromSeconds(2)) | Should -Be '1m 35s'
     }

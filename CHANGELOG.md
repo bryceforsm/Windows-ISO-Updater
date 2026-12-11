@@ -7,7 +7,7 @@ What changed in each release. Versions are dates, `yyyy.MM.dd.<revision>`. Relea
 ### Added
 
 - A run started by hand now asks before creating its working folder (`C:\WISO-Work`, or the folder `-WorkPath` names) when it does not exist yet, and says how much free space that drive has. Cancelling exits without creating anything, and `-WorkPath` picks another folder. Runs with `-Unattended`, `-Scheduled` or `-SkipInteractive` create it without asking, as before.
-- When DISM's percentage has not moved for a minute, the progress line now also says how recently DISM wrote to its log, as in `100%  6m 25s, still working (no change for 5m 02s, log written 4s ago)`. DISM often sits at one figure, even `100%`, while it is still working, and the log is the sign that it is. See [Watching a Build's Progress](docs/usage.md#watching-a-builds-progress).
+- When DISM's percentage has not moved for a minute, the progress line now also says how recently DISM wrote to its log, as in `100%  6m 25s, still working (no change for 5m 02s, log written 4s ago)`, or `log being written` while DISM is writing it that second. DISM often sits at one figure, even `100%`, while it is still working, and the log is the sign that it is. See [Watching a Build's Progress](docs/usage.md#watching-a-builds-progress).
 
 ### Changed
 

@@ -25,7 +25,8 @@ function Format-DismProgressDetail {
         # PowerShell hands over a Nullable already unwrapped, so .TotalSeconds is read directly, not through .Value.
         $Seconds = [math]::Max(0, [math]::Floor($LogAge.TotalSeconds))
         $Ago = if ($Seconds -lt 60) { "${Seconds}s" } else { Format-Duration ([TimeSpan]::FromSeconds($Seconds)) }
-        $Log = "log written $Ago ago"
+        # The log is checked once a second, so 0s means it grew since the last look: DISM is writing it right now.
+        $Log = if ($Seconds -eq 0) { 'log being written' } else { "log written $Ago ago" }
     }
     if ($Percent -lt 0) { return "Working ($Taken$(if ($Log) { ", $Log" }))" }
     if ($Unchanged.TotalSeconds -ge 60) {
