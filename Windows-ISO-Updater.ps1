@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.13   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.14   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.13'
+$ScriptVersion = '2026.12.10.14'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -7586,8 +7586,18 @@ if ($ImageInfo -and $ImageInfo.Version -match '^\d+\.\d+\.(\d+)') { $ImageBuild 
 $WasGuessedServer = $script:EffectiveServer
 $script:EffectiveServer = "$($ImageInfo.ImageName) $($ImageInfo.EditionId)" -match '(?i)server'
 if ($ImageInfo -and $script:EffectiveServer -ne $WasGuessedServer) {
-    $Actual = if ($script:EffectiveServer) { 'Windows Server' } else { 'client' }
-    Write-HostTimestamp "This is $Actual media: $($ImageInfo.ImageName) (edition '$($ImageInfo.EditionId)'). Continuing as $Actual, since that is what the image actually is." -ForegroundColor Yellow
+    $Media = "$($ImageInfo.ImageName) (edition '$($ImageInfo.EditionId)')"
+    # Recognising the media is the design, not a correction, since a run assumes client media until it has the
+    # image. Only -Server naming the wrong family is worth a warning.
+    if ($Server -and -not $script:EffectiveServer) {
+        Write-HostTimestamp "-Server was given, but this is client media: $Media. It is updated as client media." -ForegroundColor Yellow
+    }
+    elseif ($script:EffectiveServer) {
+        Write-HostTimestamp "Recognised Windows Server media: $Media. The Windows Server updates are used."
+    }
+    else {
+        Write-HostTimestamp "Recognised client media: $Media."
+    }
 }
 # Catalog searches for client media go by the image's own build, not -WindowsVersion, so an ISO supplied
 # with -IsoPath is queried correctly even when -WindowsVersion names the other family or was left default.
