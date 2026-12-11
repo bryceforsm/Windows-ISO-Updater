@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.7   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.8   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.7'
+$ScriptVersion = '2026.12.10.8'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -5127,11 +5127,6 @@ function Add-ImageDrivers {
 function Remove-ImageResidue {
     param([Parameter(Mandatory)][string]$MountDir)
 
-    if (-not $StripImageResidue) {
-        Write-HostTimestamp '    Leaving the servicing residue in place (pass -StripImageResidue to remove it).'
-        return
-    }
-
     # Folder contents to clear, keeping the folder itself so nothing has to recreate it.
     $ClearFolders = @(
         'Windows\Logs\CBS'
@@ -5168,6 +5163,37 @@ function Remove-ImageResidue {
                 Measure-Object -Property Length -Sum).Sum
         if ($Sum) { return ($Sum / 1MB) }
         return 0
+    }
+
+    if (-not $StripImageResidue) {
+        # Measured rather than removed, and written to the .log only: the console has no use for a hint on every
+        # image, but the log can say what -StripImageResidue would have taken out of this one.
+        $Parts = New-Object System.Collections.Generic.List[string]
+        $LeftMB = 0
+        foreach ($Relative in ($ClearFolders + $DeleteItems)) {
+            $Full = Join-Path -Path $MountDir -ChildPath $Relative
+            if (-not (Test-Path -LiteralPath $Full)) { continue }
+            $MB = & $Measure $Full
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('{0} {1:N1} MB' -f $Relative, $MB)) }
+        }
+        $Panther = Join-Path -Path $MountDir -ChildPath 'Windows\Panther'
+        if (Test-Path -LiteralPath $Panther -PathType Container) {
+            $MB = ((Get-ChildItem -LiteralPath $Panther -File -Recurse -Force -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension -in '.log', '.etl', '.evtx' } | Measure-Object -Property Length -Sum).Sum) / 1MB
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('Windows\Panther logs {0:N1} MB' -f $MB)) }
+        }
+        $Found = @($Suspect | Where-Object { Test-Path -LiteralPath (Join-Path -Path $MountDir -ChildPath $_) })
+        if ($Parts.Count -gt 0) {
+            Write-CMTraceLog -Message ('Servicing residue left in place: {0:N0} MB ({1}). Windows recreates all of it on first boot, and -StripImageResidue removes it.' -f $LeftMB, ($Parts -join ', '))
+        }
+        else {
+            Write-CMTraceLog -Message 'No servicing residue worth noting in this image.'
+        }
+        # Still on the console, because these come from the source image rather than from servicing, and ship in the ISO.
+        if ($Found.Count -gt 0) {
+            Write-HostTimestamp "    Found leftovers that clean Microsoft media never contains: $($Found -join ', '). They will ship in the ISO. -StripImageResidue removes them, but they mean the source image was captured from an installed machine." -ForegroundColor Yellow
+        }
+        return
     }
 
     foreach ($Relative in $ClearFolders) {

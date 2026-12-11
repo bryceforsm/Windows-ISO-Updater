@@ -5,7 +5,7 @@ BeforeAll {
     $Ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $ScriptFile).Path, [ref]$null, [ref]$null)
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
-        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup',
+        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue',
         'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
@@ -1013,6 +1013,38 @@ Describe 'Add-UpdateGroup' {
         $script:FakeExit = -2147024344
         Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'winre.wim' -AcceptErrorCode '0x8007007E' | Should -BeFalse
         $script:Results[-1].Result | Should -Be 'Failed'
+    }
+}
+
+Describe 'Remove-ImageResidue without -StripImageResidue' {
+    BeforeAll {
+        function Write-CMTraceLog { param($Message, $Type, $Component, $Line) $script:Logged.Add($Message) }
+        function Write-HostTimestamp { param($Message, $ForegroundColor) $script:Console.Add($Message) }
+        $script:StripImageResidue = $false
+    }
+
+    BeforeEach {
+        $script:Logged = New-Object System.Collections.Generic.List[string]
+        $script:Console = New-Object System.Collections.Generic.List[string]
+        $script:Mount = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:Mount 'Windows\Logs\CBS') -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $script:Mount 'Windows\Logs\CBS\CBS.log'), (New-Object byte[] (2MB)))
+    }
+
+    It 'leaves the residue alone and logs what it measured, without a console line' {
+        Remove-ImageResidue -MountDir $script:Mount
+        Test-Path (Join-Path $script:Mount 'Windows\Logs\CBS\CBS.log') | Should -BeTrue
+        $script:Console.Count | Should -Be 0
+        $script:Logged.Count | Should -Be 1
+        $script:Logged[0] | Should -Match 'Servicing residue left in place: 2 MB \(Windows\\Logs\\CBS 2\.0 MB\)'
+    }
+
+    It 'still warns on the console about leftovers clean media never has' {
+        New-Item -ItemType Directory -Path (Join-Path $script:Mount 'Windows.old') | Out-Null
+        Remove-ImageResidue -MountDir $script:Mount
+        $script:Console.Count | Should -Be 1
+        $script:Console[0] | Should -Match 'Windows\.old'
+        Test-Path (Join-Path $script:Mount 'Windows.old') | Should -BeTrue
     }
 }
 
