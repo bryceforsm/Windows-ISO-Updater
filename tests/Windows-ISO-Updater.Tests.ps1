@@ -5,7 +5,7 @@ BeforeAll {
     $Ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $ScriptFile).Path, [ref]$null, [ref]$null)
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
-        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue',
+        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue', 'Test-SetupHostFitsEngine',
         'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
@@ -1045,6 +1045,21 @@ Describe 'Remove-ImageResidue without -StripImageResidue' {
         $script:Console.Count | Should -Be 1
         $script:Console[0] | Should -Match 'Windows\.old'
         Test-Path (Join-Path $script:Mount 'Windows.old') | Should -BeTrue
+    }
+}
+
+Describe 'Test-SetupHostFitsEngine' {
+    It 'lets boot.wim''s setuphost.exe in when it is the same build as the Setup engine' {
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine '10.0.26100.10251' | Should -BeTrue
+    }
+
+    It 'keeps it out when the Setup Dynamic Update is older than the cumulative update' {
+        # December 2026: no December Setup DU, so October's engine (9685) met December's boot.wim (10251).
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine '10.0.26100.9685' | Should -BeFalse
+    }
+
+    It 'falls back to copying it when there is no engine to compare against' {
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine $null | Should -BeTrue
     }
 }
 

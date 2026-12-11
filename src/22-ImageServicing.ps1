@@ -38,6 +38,18 @@ function Format-DismProgressDetail {
     return $Taken
 }
 
+# Whether boot.wim's SetupHost.exe can replace the one on the media: only when it is the same build as the Setup
+# engine (SetupCore.dll) it will run against. Media with no engine DLL to compare against keeps Microsoft's rule
+# of always copying it.
+function Test-SetupHostFitsEngine {
+    param(
+        [version]$SetupHost,
+        [version]$Engine
+    )
+    if (-not $Engine -or -not $SetupHost) { return $true }
+    return $SetupHost -eq $Engine
+}
+
 # The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
 # rather than the directory entry, which NTFS updates lazily for a file held open, so a growing log would
 # otherwise look unchanged until DISM closed it.

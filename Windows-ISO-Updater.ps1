@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.8   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.9   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.8'
+$ScriptVersion = '2026.12.10.9'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -4415,6 +4415,18 @@ function Format-DismProgressDetail {
     return $Taken
 }
 
+# Whether boot.wim's SetupHost.exe can replace the one on the media: only when it is the same build as the Setup
+# engine (SetupCore.dll) it will run against. Media with no engine DLL to compare against keeps Microsoft's rule
+# of always copying it.
+function Test-SetupHostFitsEngine {
+    param(
+        [version]$SetupHost,
+        [version]$Engine
+    )
+    if (-not $Engine -or -not $SetupHost) { return $true }
+    return $SetupHost -eq $Engine
+}
+
 # The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
 # rather than the directory entry, which NTFS updates lazily for a file held open, so a growing log would
 # otherwise look unchanged until DISM closed it.
@@ -8063,7 +8075,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
 
     # 2) Apply the Setup Dynamic Update to the media's sources folder. This refreshes the loose Windows
     # Setup binaries, the compatibility database and replacement component manifests. Step 3 then
-    # overwrites setup.exe/setuphost.exe from the serviced boot.wim, matching Microsoft's documented order.
+    # overwrites setup.exe from the serviced boot.wim, matching Microsoft's documented order, and setuphost.exe
+    # too when it is the same build as the Setup engine this leaves behind.
     if ($script:SetupDu) {
         Invoke-Task -Description 'Applying the Setup Dynamic Update to the media sources folder...' -ScriptBlock {
             $MediaSources = Join-Path $ExtractDir 'sources'
@@ -8205,6 +8218,20 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 $Staged = Join-Path $SetupStage $Name
                 if (Test-Path -LiteralPath $Staged) {
                     $Dest = Join-Path $MediaSources $Name
+                    # The new Setup copies sources\ to the target disk and runs SetupHost.exe from there against the
+                    # engine DLLs beside it, so it has to be the same build as them. A Setup DU from the LCU's month
+                    # makes them match anyway, but when Microsoft skips a month the newest DU is older than boot.wim,
+                    # and a newer SetupHost.exe over its engine fails with a bare "Windows 11 installation has failed".
+                    if ($Name -eq 'setuphost.exe') {
+                        $EngineDll = Join-Path $MediaSources 'SetupCore.dll'
+                        $HostVersion = (Get-Item -LiteralPath $Staged).VersionInfo.FileVersionRaw
+                        $EngineVersion = if (Test-Path -LiteralPath $EngineDll) { (Get-Item -LiteralPath $EngineDll).VersionInfo.FileVersionRaw } else { $null }
+                        if (-not (Test-SetupHostFitsEngine -SetupHost $HostVersion -Engine $EngineVersion)) {
+                            Write-HostTimestamp "  Kept sources\setuphost.exe as it is: boot.wim's is $HostVersion, but the Setup engine beside it is $EngineVersion, and the two must be the same build."
+                            Add-ServicingResult -Image 'media sources folder' -Package 'setuphost.exe from boot.wim' -Result 'Skipped' -Detail "Build $HostVersion does not match the Setup engine ($EngineVersion), usually a Setup Dynamic Update older than the cumulative update"
+                            continue
+                        }
+                    }
                     if (Test-Path -LiteralPath $Dest) { Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }
                     Copy-Item -LiteralPath $Staged -Destination $Dest -Force -ErrorAction SilentlyContinue
                     Write-HostTimestamp "  Replaced sources\$Name." -ForegroundColor Green
