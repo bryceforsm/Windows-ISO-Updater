@@ -6,7 +6,7 @@ BeforeAll {
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
         'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack',
-        'Format-ByteProgress', 'Format-DismProgressDetail', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
+        'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
         'Compare-ScriptVersion', 'Receive-VersionCheck', 'Write-VersionCheckResult',
@@ -972,6 +972,24 @@ Describe 'Resolve-EditionIndexes' {
     }
 }
 
+Describe 'Get-LiveFileLength' {
+    It 'reads the size of a file another handle is still writing' {
+        $Path = Join-Path $TestDrive 'live.log'
+        $Writer = [System.IO.File]::Open($Path, 'Create', 'Write', 'ReadWrite')
+        try {
+            $Writer.Write([byte[]](1..10), 0, 10); $Writer.Flush()
+            Get-LiveFileLength -Path $Path | Should -Be 10
+            $Writer.Write([byte[]](1..5), 0, 5); $Writer.Flush()
+            Get-LiveFileLength -Path $Path | Should -Be 15
+        }
+        finally { $Writer.Dispose() }
+    }
+
+    It 'returns -1 for a file that is not there' {
+        Get-LiveFileLength -Path (Join-Path $TestDrive 'missing.log') | Should -Be -1
+    }
+}
+
 Describe 'Format-DismProgressDetail' {
     It 'says it is working before DISM shows a percentage' {
         Format-DismProgressDetail -Percent -1 -Elapsed ([TimeSpan]::FromSeconds(12.7)) -Unchanged 0 | Should -Be 'Working (12.0s)'
@@ -983,6 +1001,19 @@ Describe 'Format-DismProgressDetail' {
 
     It 'calls out a percentage that has not moved for a minute' {
         Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(400)) -Unchanged ([TimeSpan]::FromSeconds(185.4)) | Should -Be '6m 40s, still working (no change for 3m 05s)'
+    }
+
+    It 'says how recently DISM wrote to its log once the percentage has stalled' {
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(4.6)) | Should -Be '6m 25s, still working (no change for 5m 02s, log written 4s ago)'
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(190)) | Should -Be '6m 25s, still working (no change for 5m 02s, log written 3m 10s ago)'
+    }
+
+    It 'leaves the log out while the percentage is moving' {
+        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(95)) -Unchanged ([TimeSpan]::FromSeconds(20)) -LogAge ([TimeSpan]::FromSeconds(2)) | Should -Be '1m 35s'
+    }
+
+    It 'shows the log before DISM shows a percentage' {
+        Format-DismProgressDetail -Percent -1 -Elapsed ([TimeSpan]::FromSeconds(12.7)) -Unchanged 0 -LogAge ([TimeSpan]::FromSeconds(1)) | Should -Be 'Working (12.0s, log written 1s ago)'
     }
 
     It 'does not round the hours of a long step up' {

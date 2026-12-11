@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.2   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.3   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.2'
+$ScriptVersion = '2026.12.10.3'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -4388,14 +4388,37 @@ function Format-DismProgressDetail {
     param(
         [int]$Percent,
         [TimeSpan]$Elapsed,
-        [TimeSpan]$Unchanged
+        [TimeSpan]$Unchanged,
+        # How long since DISM last wrote to its log, or $null when there is no log to watch. Shown only once the
+        # percentage has stalled, where it is the one sign left of whether DISM is still doing anything.
+        [Nullable[TimeSpan]]$LogAge
     )
     $Taken = Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Elapsed.TotalSeconds)))
-    if ($Percent -lt 0) { return "Working ($Taken)" }
+    $Log = ''
+    if ($null -ne $LogAge) {
+        # PowerShell hands over a Nullable already unwrapped, so .TotalSeconds is read directly, not through .Value.
+        $Seconds = [math]::Max(0, [math]::Floor($LogAge.TotalSeconds))
+        $Ago = if ($Seconds -lt 60) { "${Seconds}s" } else { Format-Duration ([TimeSpan]::FromSeconds($Seconds)) }
+        $Log = "log written $Ago ago"
+    }
+    if ($Percent -lt 0) { return "Working ($Taken$(if ($Log) { ", $Log" }))" }
     if ($Unchanged.TotalSeconds -ge 60) {
-        return "$Taken, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
+        return "$Taken, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds))))$(if ($Log) { ", $Log" }))"
     }
     return $Taken
+}
+
+# The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
+# rather than the directory entry, which NTFS updates lazily for a file held open, so a growing log would
+# otherwise look unchanged until DISM closed it.
+function Get-LiveFileLength {
+    param([string]$Path)
+    if (-not $Path) { return -1 }
+    try {
+        $Stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+        try { return $Stream.Length } finally { $Stream.Dispose() }
+    }
+    catch { return -1 }
 }
 
 # Runs dism.exe and returns everything it printed, leaving $LASTEXITCODE as DISM set it. DISM redraws its
@@ -4429,6 +4452,12 @@ function Invoke-Dism {
     $Progress = New-ProgressLine -Indent $Indent
     $Percent = -1
     $ChangedAt = Get-Date
+    # DISM writes its log throughout, including the long stretches where its percentage sits still, so the log
+    # growing is shown as a sign of life. It is the /LogPath this call names, or DISM's shared default log.
+    $LogArg = @($ArgumentList | Where-Object { "$_" -match '^/LogPath:' }) | Select-Object -Last 1
+    $ActivityLog = if ($LogArg) { ("$LogArg" -replace '^/LogPath:', '').Trim('"') } else { Join-Path -Path $env:SystemRoot -ChildPath 'Logs\DISM\dism.log' }
+    $LogLength = Get-LiveFileLength -Path $ActivityLog
+    $LogChangedAt = Get-Date
     $Proc = $null
     try {
         $Proc = [System.Diagnostics.Process]::Start($Info)
@@ -4445,7 +4474,10 @@ function Invoke-Dism {
                 $NextLine = $Proc.StandardOutput.ReadLineAsync()
             }
             $Now = Get-Date
-            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt))
+            $Length = Get-LiveFileLength -Path $ActivityLog
+            if ($Length -ne $LogLength) { $LogLength = $Length; $LogChangedAt = $Now }
+            $LogAge = if ($LogLength -ge 0) { $Now - $LogChangedAt } else { $null }
+            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt) -LogAge $LogAge)
         }
         $Proc.WaitForExit()
         foreach ($Line in ($ErrorText.Result -split '\r?\n')) { if ($Line) { $Output.Add($Line) } }
