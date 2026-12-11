@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.11.22.10   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.1   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.11.22.10'
+$ScriptVersion = '2026.12.10.1'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -7687,7 +7687,7 @@ else {
             }
         }
         else {
-            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, the LCU does not apply to WinRE).' -ForegroundColor Yellow
+            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, WinRE is patched with the Safe OS update, not the LCU).' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }
@@ -7833,8 +7833,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 Write-HostTimestamp '    Mounting the image...'
                 Mount-WindowsImage -ImagePath $InstallWimExtracted -Index $Index -Path $MountDir -ErrorAction Stop | Out-Null
 
-                # Per Microsoft, the recovery image inside this edition is patched with the Safe OS Dynamic
-                # Update and never with the LCU, so with no Safe OS package there is nothing to mount for.
+                # Per Microsoft, the recovery image inside this edition gets the servicing stack and then the Safe OS
+                # Dynamic Update, never the LCU's own content, so with no Safe OS package there is nothing to mount for.
                 $WinReWim = Join-Path $MountDir 'Windows\System32\Recovery\winre.wim'
                 $WinReLabel = "winre.wim (inside index $Index, $EditionName)"
                 $WinReSizeLabel = "winre.wim (index $Index)"
@@ -7873,6 +7873,14 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                 Write-HostTimestamp '    Servicing the recovery image (winre.wim)...'
                                 Mount-WindowsImage -ImagePath $WinReWim -Index 1 -Path $WinReMount -ErrorAction Stop | Out-Null
                                 $script:ImageUnserviceable = $false
+                                # Microsoft's step 1 for WinRE: bring its servicing stack up to the LCU's before the Safe OS
+                                # update, which can expect it. Not fatal on its own, since the Safe OS update still gets a turn.
+                                foreach ($Group in $UpdateGroups) {
+                                    if (-not $script:ServicingStackFiles.Contains("$(@($Group)[-1])")) { continue }
+                                    Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
+                                    if ($script:ImageUnserviceable) { break }
+                                }
+                                if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Add-UpdateGroup -MountDir $WinReMount -Group $SafeOsGroup -Label 'Safe OS Dynamic Update' -ImageLabel $WinReLabel | Out-Null
                                 if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Write-HostTimestamp '      Cleaning up the recovery image component store (/StartComponentCleanup /ResetBase)...'
@@ -7990,6 +7998,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
         if (Test-Path -LiteralPath $SetupStage) { Remove-Item -LiteralPath $SetupStage -Recurse -Force -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $SetupStage -Force -ErrorAction SilentlyContinue | Out-Null
         $BootImages = Get-WindowsImage -ImagePath $BootWim -ErrorAction SilentlyContinue
+        $DotNetFiles = @(@($script:DotNet) | Where-Object { $_ } | ForEach-Object { "$_" })
         foreach ($BootImg in $BootImages) {
             Invoke-Task -Description "Servicing boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))..." -ScriptBlock {
                 try {
@@ -7998,6 +8007,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     $BootLabel = "boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))"
                     $script:ImageUnserviceable = $false
                     foreach ($Group in $UpdateGroups) {
+                        # WinPE has no .NET Framework, so Microsoft gives it only the servicing stack and the LCU.
+                        if ($DotNetFiles -contains "$(@($Group)[-1])") { continue }
                         $GroupLabel = if ($script:ServicingStackFiles.Contains("$(@($Group)[-1])")) { 'servicing stack update' } else { 'update package' }
                         Add-UpdateGroup -MountDir $MountDir -Group $Group -Label $GroupLabel -ImageLabel $BootLabel | Out-Null
                         if ($script:ImageUnserviceable) { break }
@@ -8016,7 +8027,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     if ([int]$BootImg.ImageIndex -eq 2) {
                         Add-ImageDrivers -MountDir $MountDir -InfFiles $script:DriverInfFiles -ImageLabel "boot.wim index 2 ($($BootImg.ImageName))" | Out-Null
                     }
-                    if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup' | Out-Null }
+                    if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup', '/ResetBase' | Out-Null }
                     Remove-ImageResidue -MountDir $MountDir
 
                     # Index 2 is the Windows Setup image. The cumulative update raises the version of the

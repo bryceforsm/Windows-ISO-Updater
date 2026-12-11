@@ -8,6 +8,11 @@ What changed in each release. Versions are dates, `yyyy.MM.dd.<revision>`. Relea
 
 - A run started by hand now asks before creating its working folder (`C:\WISO-Work`, or the folder `-WorkPath` names) when it does not exist yet, and says how much free space that drive has. Cancelling exits without creating anything, and `-WorkPath` picks another folder. Runs with `-Unattended`, `-Scheduled` or `-SkipInteractive` create it without asking, as before.
 
+### Changed
+
+- The recovery image (`winre.wim`) now gets the servicing stack from the month's cumulative update before the Safe OS Dynamic Update, as [Microsoft's procedure](https://learn.microsoft.com/en-us/windows/deployment/update/media-dynamic-update) does, so a Safe OS update that expects a newer servicing stack than the media shipped with still installs. See [Why Build From Media That Is Already Current](docs/design-notes.md#why-build-from-media-that-is-already-current).
+- `boot.wim` no longer gets the .NET cumulative update. WinPE has no .NET Framework, so DISM only ever answered *not applicable*, and the build record no longer lists two meaningless `Skipped` lines for it. Each `boot.wim` index is now cleaned with `/StartComponentCleanup /ResetBase` like the other images, rather than `/StartComponentCleanup` alone.
+
 ## [2026.11.22.9](https://github.com/bryceforsm/Windows-ISO-Updater/releases/tag/2026.11.22.9) - 2026-11-22
 
 ### Added
