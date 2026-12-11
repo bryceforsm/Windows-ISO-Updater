@@ -1103,6 +1103,15 @@ Describe 'Test-NewerFileVersion' {
         Test-NewerFileVersion -Source '10.0.26100.9685' -Destination '10.0.26100.10251' | Should -BeFalse
     }
 
+    It 'goes by build and revision, so SetupPlatform''s feature level cannot hide a newer build' {
+        Test-NewerFileVersion -Source '1.99.26100.10251' -Destination '1.100.26100.9685' | Should -BeTrue
+        Test-NewerFileVersion -Source '1.100.26100.9685' -Destination '1.99.26100.10251' | Should -BeFalse
+    }
+
+    It 'never replaces a file with an older build, whatever its revision' {
+        Test-NewerFileVersion -Source '10.0.20348.4000' -Destination '10.0.26100.1' | Should -BeFalse
+    }
+
     It 'never replaces a file with no version to compare' {
         Test-NewerFileVersion -Source '10.0.26100.10251' -Destination $null | Should -BeFalse
         Test-NewerFileVersion -Source $null -Destination '10.0.26100.9685' | Should -BeFalse

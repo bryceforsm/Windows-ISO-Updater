@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.12   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.13   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.12'
+$ScriptVersion = '2026.12.10.13'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -4426,16 +4426,18 @@ function Test-SetupHostFitsEngine {
     return $SetupHost -eq $Engine
 }
 
-# Whether a file from boot.wim should replace the media's copy: only when it is a newer version, so a Setup Dynamic
-# Update from the same month (the same build) is left alone and nothing is ever downgraded. A file without a version
-# to compare is never replaced.
+# Whether a file from boot.wim should replace the media's copy: only when it is a newer build, so a Setup Dynamic
+# Update from the same month is left alone and nothing is ever downgraded. A file without a version to compare is
+# never replaced. Only the build and revision are compared, because not every Setup file numbers itself 10.0.x.y:
+# SetupPlatform is 1.<feature level>.<build>.<revision>, and a newer build can carry a lower feature level.
 function Test-NewerFileVersion {
     param(
         [version]$Source,
         [version]$Destination
     )
     if (-not $Source -or -not $Destination) { return $false }
-    return $Source -gt $Destination
+    if ($Source.Build -ne $Destination.Build) { return $Source.Build -gt $Destination.Build }
+    return $Source.Revision -gt $Destination.Revision
 }
 
 # Brings the media's Setup engine up to the build of the one inside boot.wim index 2: every .exe, .dll and .mui under
