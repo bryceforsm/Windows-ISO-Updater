@@ -5,8 +5,8 @@ BeforeAll {
     $Ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $ScriptFile).Path, [ref]$null, [ref]$null)
     $Names = @(
         'ConvertFrom-HotpatchCalendar', 'Read-ConfigFile', 'Format-ShortHash', 'Get-BuildParameterHash', 'Get-DefaultIsoName', 'Get-EditionRank', 'Get-EditionShortName', 'Get-FeatureUpdateName',
-        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack',
-        'Format-ByteProgress', 'Format-DismProgressDetail', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
+        'Get-DismErrorCode', 'Get-DismErrorMeaning', 'Get-DismLogError', 'Get-DismMessage', 'Save-DismLog', 'Format-ExitCode', 'Test-DismImageUnserviceable', 'Test-DismEsuOfflineRefusal', 'Get-OfflineLcuCap', 'Get-OfflineLcuCutoff', 'Get-OfflineLcuCapNote', 'Write-OfflineLcuCapNote', 'Get-LcuTitleExclude', 'Search-UpdateCatalogUpTo', 'Get-CatalogLatestEntry', 'Get-DynamicUpdateKind', 'Select-DynamicUpdateEntry', 'Get-DynamicUpdateSearch', 'Get-CabFileList', 'Expand-ServicingStack', 'Test-StandaloneServicingStack', 'Add-UpdateGroup', 'Remove-ImageResidue', 'Test-SetupHostFitsEngine', 'Sync-SetupEngine', 'Test-NewerFileVersion',
+        'Format-ByteProgress', 'Format-DismProgressDetail', 'Get-LiveFileLength', 'Format-Duration', 'Format-ProgressLine', 'Format-WrappedText', 'Get-DismPercent', 'Get-FileDownload', 'Get-RobocopyPercent', 'Test-BitsUsable', 'Test-PathInList', 'Get-WinHttpProxy', 'Test-VirtualMachineModel', 'Format-Gigabytes', 'Format-Uptime', 'Get-HotpatchBaselineKb', 'Get-PatchTuesdayStart', 'Get-ScheduledTaskArgumentString', 'Get-ScriptCommandLine', 'Get-TextSha256',
         'Resolve-EditionIndexes', 'Search-UpdateCatalog', 'Select-DefaultEditions', 'Select-HotpatchBaselineEntry', 'Test-FidoUrl', 'Test-IsHotpatchBaseline',
         'Test-MicrosoftDownloadUrl', 'Test-RebuildNeeded', 'Test-SameWriteTime', 'Test-UpdatePackageFile',
         'Compare-ScriptVersion', 'Receive-VersionCheck', 'Write-VersionCheckResult',
@@ -972,6 +972,185 @@ Describe 'Resolve-EditionIndexes' {
     }
 }
 
+Describe 'Add-UpdateGroup' {
+    BeforeAll {
+        # DISM is never run here: Invoke-Dism stands in, ending each call however the test says.
+        function Invoke-Dism { param($ArgumentList) $global:LASTEXITCODE = $script:FakeExit; return $script:FakeOutput }
+        function Add-ServicingResult { param($Image, $Package, $Result, $Detail, $Checkpoints) $script:Results.Add([pscustomobject]@{ Package = $Package; Result = $Result; Detail = $Detail }) }
+        function Get-ConsoleWidth { 0 }
+        function Write-HostLog { param($Message, $ForegroundColor) }
+        function Start-Sleep { param($Seconds) }
+        function Save-DismLog { param($Path, $Package, $ImageLabel) }
+        $script:WorkRoot = $TestDrive
+        $script:Lcu = @((Join-Path $TestDrive 'windows11.0-kb5043080-x64.msu'), (Join-Path $TestDrive 'windows11.0-kb5143579-x64.msu'))
+        foreach ($File in $script:Lcu) { Set-Content -LiteralPath $File -Value 'x' }
+    }
+
+    BeforeEach {
+        $script:Results = New-Object System.Collections.Generic.List[object]
+        $script:ImageUnserviceable = $false
+        # What DISM prints when the combined update goes into WinRE: the stack lands and the rest does not apply.
+        $script:FakeOutput = @('Processing 1 of 1 - Adding package Package_for_RollupFix', 'Error: 0x8007007e', 'The specified module could not be found.')
+        $script:FakeExit = -2147024770
+    }
+
+    It 'counts an accepted error code as applied, with the detail it is given' {
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'winre.wim' -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward' | Should -BeTrue
+        $script:Results.Count | Should -Be 1
+        $script:Results[0].Result | Should -Be 'Applied'
+        $script:Results[0].Package | Should -Be 'windows11.0-kb5143579-x64.msu'
+        $script:Results[0].Detail | Should -Be 'Servicing stack brought forward'
+    }
+
+    It 'still fails on that error code when it is not accepted' {
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'install.wim' | Should -BeFalse
+        $script:Results[-1].Result | Should -Be 'Failed'
+        $script:Results[-1].Detail | Should -Match '0x8007007E'
+    }
+
+    It 'does not accept a different error code' {
+        $script:FakeOutput = @('Error: 0x80070228')
+        $script:FakeExit = -2147024344
+        Add-UpdateGroup -MountDir $TestDrive -Group $script:Lcu -ImageLabel 'winre.wim' -AcceptErrorCode '0x8007007E' | Should -BeFalse
+        $script:Results[-1].Result | Should -Be 'Failed'
+    }
+}
+
+Describe 'Remove-ImageResidue without -StripImageResidue' {
+    BeforeAll {
+        function Write-CMTraceLog { param($Message, $Type, $Component, $Line) $script:Logged.Add($Message) }
+        function Write-HostTimestamp { param($Message, $ForegroundColor) $script:Console.Add($Message) }
+        $script:StripImageResidue = $false
+    }
+
+    BeforeEach {
+        $script:Logged = New-Object System.Collections.Generic.List[string]
+        $script:Console = New-Object System.Collections.Generic.List[string]
+        $script:Mount = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $script:Mount 'Windows\Logs\CBS') -Force | Out-Null
+        [System.IO.File]::WriteAllBytes((Join-Path $script:Mount 'Windows\Logs\CBS\CBS.log'), (New-Object byte[] (2MB)))
+    }
+
+    It 'leaves the residue alone and logs what it measured, without a console line' {
+        Remove-ImageResidue -MountDir $script:Mount
+        Test-Path (Join-Path $script:Mount 'Windows\Logs\CBS\CBS.log') | Should -BeTrue
+        $script:Console.Count | Should -Be 0
+        $script:Logged.Count | Should -Be 1
+        $script:Logged[0] | Should -Match 'Servicing residue left in place: 2 MB \(Windows\\Logs\\CBS 2\.0 MB\)'
+    }
+
+    It 'still warns on the console about leftovers clean media never has' {
+        New-Item -ItemType Directory -Path (Join-Path $script:Mount 'Windows.old') | Out-Null
+        Remove-ImageResidue -MountDir $script:Mount
+        $script:Console.Count | Should -Be 1
+        $script:Console[0] | Should -Match 'Windows\.old'
+        Test-Path (Join-Path $script:Mount 'Windows.old') | Should -BeTrue
+    }
+}
+
+Describe 'Sync-SetupEngine' {
+    BeforeAll {
+        # Each fake binary holds its own version as text, which the stand-in reader returns.
+        $script:ReadVersion = { param($Path) [version](Get-Content -LiteralPath $Path -Raw).Trim() }
+        function New-FakeFile { param($Root, $Relative, $Version) $Path = Join-Path $Root $Relative; New-Item -ItemType Directory -Path (Split-Path $Path) -Force | Out-Null; Set-Content -LiteralPath $Path -Value $Version -NoNewline }
+    }
+
+    BeforeEach {
+        $script:Boot = Join-Path $TestDrive "boot_$([guid]::NewGuid().ToString('N'))"
+        $script:Media = Join-Path $TestDrive "media_$([guid]::NewGuid().ToString('N'))"
+        # December 2026: boot.wim at 10251, the media's engine from October's Setup DU at 9685.
+        New-FakeFile $script:Boot 'SetupHost.exe' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'SetupCore.dll' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'en-us\SetupCore.dll.mui' '10.0.26100.10251'
+        New-FakeFile $script:Boot 'wimgapi.dll' '10.0.26100.10251'
+        New-FakeFile $script:Media 'SetupHost.exe' '10.0.26100.9685'
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.9685'
+        New-FakeFile $script:Media 'en-us\SetupCore.dll.mui' '10.0.26100.9685'
+        New-FakeFile $script:Media 'Facilitator.dll' '10.0.26100.9685'
+    }
+
+    It 'brings every older engine file up to boot.wim''s build, resource files included' {
+        $Replaced = Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion
+        $Replaced | Sort-Object | Should -Be @('en-us\SetupCore.dll.mui', 'SetupCore.dll', 'SetupHost.exe')
+        Get-Content (Join-Path $script:Media 'SetupHost.exe') -Raw | Should -Be '10.0.26100.10251'
+        Get-Content (Join-Path $script:Media 'en-us\SetupCore.dll.mui') -Raw | Should -Be '10.0.26100.10251'
+    }
+
+    It 'adds nothing the media does not have, and leaves files only the media has alone' {
+        Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion | Out-Null
+        Test-Path (Join-Path $script:Media 'wimgapi.dll') | Should -BeFalse
+        Get-Content (Join-Path $script:Media 'Facilitator.dll') -Raw | Should -Be '10.0.26100.9685'
+    }
+
+    It 'changes nothing when a same-month Setup DU already matches boot.wim' {
+        New-FakeFile $script:Media 'SetupHost.exe' '10.0.26100.10251'
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.10251'
+        New-FakeFile $script:Media 'en-us\SetupCore.dll.mui' '10.0.26100.10251'
+        @(Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion).Count | Should -Be 0
+    }
+
+    It 'never downgrades a newer file on the media' {
+        New-FakeFile $script:Media 'SetupCore.dll' '10.0.26100.10300'
+        Sync-SetupEngine -From $script:Boot -To $script:Media -GetVersion $script:ReadVersion | Should -Not -Contain 'SetupCore.dll'
+        Get-Content (Join-Path $script:Media 'SetupCore.dll') -Raw | Should -Be '10.0.26100.10300'
+    }
+}
+
+Describe 'Test-NewerFileVersion' {
+    It 'is true only for a strictly newer version' {
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination '10.0.26100.9685' | Should -BeTrue
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination '10.0.26100.10251' | Should -BeFalse
+        Test-NewerFileVersion -Source '10.0.26100.9685' -Destination '10.0.26100.10251' | Should -BeFalse
+    }
+
+    It 'goes by build and revision, so SetupPlatform''s feature level cannot hide a newer build' {
+        Test-NewerFileVersion -Source '1.99.26100.10251' -Destination '1.100.26100.9685' | Should -BeTrue
+        Test-NewerFileVersion -Source '1.100.26100.9685' -Destination '1.99.26100.10251' | Should -BeFalse
+    }
+
+    It 'never replaces a file with an older build, whatever its revision' {
+        Test-NewerFileVersion -Source '10.0.20348.4000' -Destination '10.0.26100.1' | Should -BeFalse
+    }
+
+    It 'never replaces a file with no version to compare' {
+        Test-NewerFileVersion -Source '10.0.26100.10251' -Destination $null | Should -BeFalse
+        Test-NewerFileVersion -Source $null -Destination '10.0.26100.9685' | Should -BeFalse
+    }
+}
+
+Describe 'Test-SetupHostFitsEngine' {
+    It 'lets boot.wim''s setuphost.exe in when it is the same build as the Setup engine' {
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine '10.0.26100.10251' | Should -BeTrue
+    }
+
+    It 'keeps it out when the Setup Dynamic Update is older than the cumulative update' {
+        # December 2026: no December Setup DU, so October's engine (9685) met December's boot.wim (10251).
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine '10.0.26100.9685' | Should -BeFalse
+    }
+
+    It 'falls back to copying it when there is no engine to compare against' {
+        Test-SetupHostFitsEngine -SetupHost '10.0.26100.10251' -Engine $null | Should -BeTrue
+    }
+}
+
+Describe 'Get-LiveFileLength' {
+    It 'reads the size of a file another handle is still writing' {
+        $Path = Join-Path $TestDrive 'live.log'
+        $Writer = [System.IO.File]::Open($Path, 'Create', 'Write', 'ReadWrite')
+        try {
+            $Writer.Write([byte[]](1..10), 0, 10); $Writer.Flush()
+            Get-LiveFileLength -Path $Path | Should -Be 10
+            $Writer.Write([byte[]](1..5), 0, 5); $Writer.Flush()
+            Get-LiveFileLength -Path $Path | Should -Be 15
+        }
+        finally { $Writer.Dispose() }
+    }
+
+    It 'returns -1 for a file that is not there' {
+        Get-LiveFileLength -Path (Join-Path $TestDrive 'missing.log') | Should -Be -1
+    }
+}
+
 Describe 'Format-DismProgressDetail' {
     It 'says it is working before DISM shows a percentage' {
         Format-DismProgressDetail -Percent -1 -Elapsed ([TimeSpan]::FromSeconds(12.7)) -Unchanged 0 | Should -Be 'Working (12.0s)'
@@ -982,7 +1161,24 @@ Describe 'Format-DismProgressDetail' {
     }
 
     It 'calls out a percentage that has not moved for a minute' {
-        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(400)) -Unchanged ([TimeSpan]::FromSeconds(185.4)) | Should -Be '6m 40s, still working (no change for 3m 05s)'
+        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(400)) -Unchanged ([TimeSpan]::FromSeconds(185.4)) | Should -Be '6m 40s, still working (at this percentage for 3m 05s)'
+    }
+
+    It 'says how recently DISM wrote to its log once the percentage has stalled' {
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(4.6)) | Should -Be '6m 25s, still working (log written 4s ago)'
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(190)) | Should -Be '6m 25s, still working (log written 3m 10s ago)'
+    }
+
+    It 'says the log is being written when it grew within the last second' {
+        Format-DismProgressDetail -Percent 100 -Elapsed ([TimeSpan]::FromSeconds(385)) -Unchanged ([TimeSpan]::FromSeconds(302)) -LogAge ([TimeSpan]::FromSeconds(0.4)) | Should -Be '6m 25s, still working (log being written)'
+    }
+
+    It 'leaves the log out while the percentage is moving' {
+        Format-DismProgressDetail -Percent 40 -Elapsed ([TimeSpan]::FromSeconds(95)) -Unchanged ([TimeSpan]::FromSeconds(20)) -LogAge ([TimeSpan]::FromSeconds(2)) | Should -Be '1m 35s'
+    }
+
+    It 'shows the log before DISM shows a percentage' {
+        Format-DismProgressDetail -Percent -1 -Elapsed ([TimeSpan]::FromSeconds(12.7)) -Unchanged 0 -LogAge ([TimeSpan]::FromSeconds(1)) | Should -Be 'Working (12.0s, log written 1s ago)'
     }
 
     It 'does not round the hours of a long step up' {

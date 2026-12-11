@@ -14,14 +14,93 @@ function Format-DismProgressDetail {
     param(
         [int]$Percent,
         [TimeSpan]$Elapsed,
-        [TimeSpan]$Unchanged
+        [TimeSpan]$Unchanged,
+        # How long since DISM last wrote to its log, or $null when there is no log to watch. Shown only once the
+        # percentage has stalled, where it is the one sign left of whether DISM is still doing anything.
+        [Nullable[TimeSpan]]$LogAge
     )
     $Taken = Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Elapsed.TotalSeconds)))
-    if ($Percent -lt 0) { return "Working ($Taken)" }
+    $Log = ''
+    if ($null -ne $LogAge) {
+        # PowerShell hands over a Nullable already unwrapped, so .TotalSeconds is read directly, not through .Value.
+        $Seconds = [math]::Max(0, [math]::Floor($LogAge.TotalSeconds))
+        $Ago = if ($Seconds -lt 60) { "${Seconds}s" } else { Format-Duration ([TimeSpan]::FromSeconds($Seconds)) }
+        # The log is checked once a second, so 0s means it grew since the last look: DISM is writing it right now.
+        $Log = if ($Seconds -eq 0) { 'log being written' } else { "log written $Ago ago" }
+    }
+    if ($Percent -lt 0) { return "Working ($Taken$(if ($Log) { ", $Log" }))" }
     if ($Unchanged.TotalSeconds -ge 60) {
-        return "$Taken, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
+        # The log is the better sign of life, so when there is one it replaces how long the figure has stood still,
+        # which reads like a hang to anyone who does not know DISM's percentage stalls as a matter of course.
+        if ($Log) { return "$Taken, still working ($Log)" }
+        return "$Taken, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
     }
     return $Taken
+}
+
+# Whether the media's SetupHost.exe is the same build as the Setup engine (SetupCore.dll) it will run against, checked
+# after Sync-SetupEngine. Nothing to compare against counts as a match.
+function Test-SetupHostFitsEngine {
+    param(
+        [version]$SetupHost,
+        [version]$Engine
+    )
+    if (-not $Engine -or -not $SetupHost) { return $true }
+    return $SetupHost -eq $Engine
+}
+
+# Whether a file from boot.wim should replace the media's copy: only when it is a newer build, so a Setup Dynamic
+# Update from the same month is left alone and nothing is ever downgraded. A file without a version to compare is
+# never replaced. Only the build and revision are compared, because not every Setup file numbers itself 10.0.x.y:
+# SetupPlatform is 1.<feature level>.<build>.<revision>, and a newer build can carry a lower feature level.
+function Test-NewerFileVersion {
+    param(
+        [version]$Source,
+        [version]$Destination
+    )
+    if (-not $Source -or -not $Destination) { return $false }
+    if ($Source.Build -ne $Destination.Build) { return $Source.Build -gt $Destination.Build }
+    return $Source.Revision -gt $Destination.Revision
+}
+
+# Brings the media's Setup engine up to the build of the one inside boot.wim index 2: every .exe, .dll and .mui under
+# -From (boot.wim's sources folder) whose copy under -To is an older version replaces it. Files only one side has are
+# left alone, as are files with no version, such as the compatibility data the Setup DU brings. The .mui files go too,
+# because a resource file has to match the DLL it belongs to. Returns the relative paths it replaced.
+function Sync-SetupEngine {
+    param(
+        [Parameter(Mandatory)][string]$From,
+        [Parameter(Mandatory)][string]$To,
+        # Reads a file's version. A parameter so the tests can stand in for real binaries.
+        [scriptblock]$GetVersion = { param($Path) (Get-Item -LiteralPath $Path).VersionInfo.FileVersionRaw }
+    )
+    $Replaced = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $From) -or -not (Test-Path -LiteralPath $To)) { return $Replaced.ToArray() }
+    $Base = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($File in @(Get-ChildItem -LiteralPath $From -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($File.Extension -notin '.exe', '.dll', '.mui') { continue }
+        $Relative = $File.FullName.Substring($Base.Length + 1)
+        $Dest = Join-Path -Path $To -ChildPath $Relative
+        if (-not (Test-Path -LiteralPath $Dest -PathType Leaf)) { continue }
+        if (-not (Test-NewerFileVersion -Source (& $GetVersion $File.FullName) -Destination (& $GetVersion $Dest))) { continue }
+        Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $File.FullName -Destination $Dest -Force -ErrorAction SilentlyContinue
+        $Replaced.Add($Relative)
+    }
+    return $Replaced.ToArray()
+}
+
+# The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
+# rather than the directory entry, which NTFS updates lazily for a file held open, so a growing log would
+# otherwise look unchanged until DISM closed it.
+function Get-LiveFileLength {
+    param([string]$Path)
+    if (-not $Path) { return -1 }
+    try {
+        $Stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+        try { return $Stream.Length } finally { $Stream.Dispose() }
+    }
+    catch { return -1 }
 }
 
 # Runs dism.exe and returns everything it printed, leaving $LASTEXITCODE as DISM set it. DISM redraws its
@@ -55,6 +134,12 @@ function Invoke-Dism {
     $Progress = New-ProgressLine -Indent $Indent
     $Percent = -1
     $ChangedAt = Get-Date
+    # DISM writes its log throughout, including the long stretches where its percentage sits still, so the log
+    # growing is shown as a sign of life. It is the /LogPath this call names, or DISM's shared default log.
+    $LogArg = @($ArgumentList | Where-Object { "$_" -match '^/LogPath:' }) | Select-Object -Last 1
+    $ActivityLog = if ($LogArg) { ("$LogArg" -replace '^/LogPath:', '').Trim('"') } else { Join-Path -Path $env:SystemRoot -ChildPath 'Logs\DISM\dism.log' }
+    $LogLength = Get-LiveFileLength -Path $ActivityLog
+    $LogChangedAt = Get-Date
     $Proc = $null
     try {
         $Proc = [System.Diagnostics.Process]::Start($Info)
@@ -71,7 +156,10 @@ function Invoke-Dism {
                 $NextLine = $Proc.StandardOutput.ReadLineAsync()
             }
             $Now = Get-Date
-            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt))
+            $Length = Get-LiveFileLength -Path $ActivityLog
+            if ($Length -ne $LogLength) { $LogLength = $Length; $LogChangedAt = $Now }
+            $LogAge = if ($LogLength -ge 0) { $Now - $LogChangedAt } else { $null }
+            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt) -LogAge $LogAge)
         }
         $Proc.WaitForExit()
         foreach ($Line in ($ErrorText.Result -split '\r?\n')) { if ($Line) { $Output.Add($Line) } }
@@ -189,7 +277,7 @@ function Invoke-WatchedProcess {
             if ($null -ne $Percent) {
                 # Called out once it has sat long enough to look like a hang, as Format-DismProgressDetail does.
                 $Unchanged = (Get-Date) - $ShownAt
-                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
+                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
                 $Detail = if ($Stage -and $Amount) { "${Stage}: $Amount written, $Elapsed" }
                           elseif ($Stage) { "$Stage, $Elapsed" }
                           elseif ($Amount) { "$Amount written, $Elapsed" }
@@ -523,7 +611,11 @@ function Add-UpdateGroup {
         [Parameter(Mandatory)][string]$MountDir,
         [Parameter(Mandatory)][object[]]$Group,
         [string]$Label = 'update package',
-        [string]$ImageLabel
+        [string]$ImageLabel,
+        # DISM error codes that count as the package having done its job here, such as 0x8007007E when the
+        # combined cumulative update goes into WinRE only to bring its servicing stack forward.
+        [string[]]$AcceptErrorCode,
+        [string]$AcceptedDetail
     )
 
     if (-not $Group -or $Group.Count -eq 0) { return $true }
@@ -588,6 +680,14 @@ function Add-UpdateGroup {
             if (Test-DismImageUnserviceable -Output $Output -LogPath $DismLog) {
                 $Unserviceable = $true
                 break
+            }
+            if ($AcceptErrorCode) {
+                $Code = Get-DismErrorCode -Output $Output -ExitCode $ExitCode
+                if ($Code -and @($AcceptErrorCode | Where-Object { $_ -ieq $Code }).Count -gt 0) {
+                    Write-HostTimestamp "      Applied (DISM ended with $Code, which is expected here)." -ForegroundColor Green
+                    Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Applied' -Detail $(if ($AcceptedDetail) { $AcceptedDetail } else { "Ended with $Code, expected here" }) -Checkpoints $Checkpoints
+                    return $true
+                }
             }
 
             if ($Attempt -lt $MaxAttempts) {
@@ -702,11 +802,6 @@ function Add-ImageDrivers {
 function Remove-ImageResidue {
     param([Parameter(Mandatory)][string]$MountDir)
 
-    if (-not $StripImageResidue) {
-        Write-HostTimestamp '    Leaving the servicing residue in place (pass -StripImageResidue to remove it).'
-        return
-    }
-
     # Folder contents to clear, keeping the folder itself so nothing has to recreate it.
     $ClearFolders = @(
         'Windows\Logs\CBS'
@@ -743,6 +838,37 @@ function Remove-ImageResidue {
                 Measure-Object -Property Length -Sum).Sum
         if ($Sum) { return ($Sum / 1MB) }
         return 0
+    }
+
+    if (-not $StripImageResidue) {
+        # Measured rather than removed, and written to the .log only: the console has no use for a hint on every
+        # image, but the log can say what -StripImageResidue would have taken out of this one.
+        $Parts = New-Object System.Collections.Generic.List[string]
+        $LeftMB = 0
+        foreach ($Relative in ($ClearFolders + $DeleteItems)) {
+            $Full = Join-Path -Path $MountDir -ChildPath $Relative
+            if (-not (Test-Path -LiteralPath $Full)) { continue }
+            $MB = & $Measure $Full
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('{0} {1:N1} MB' -f $Relative, $MB)) }
+        }
+        $Panther = Join-Path -Path $MountDir -ChildPath 'Windows\Panther'
+        if (Test-Path -LiteralPath $Panther -PathType Container) {
+            $MB = ((Get-ChildItem -LiteralPath $Panther -File -Recurse -Force -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension -in '.log', '.etl', '.evtx' } | Measure-Object -Property Length -Sum).Sum) / 1MB
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('Windows\Panther logs {0:N1} MB' -f $MB)) }
+        }
+        $Found = @($Suspect | Where-Object { Test-Path -LiteralPath (Join-Path -Path $MountDir -ChildPath $_) })
+        if ($Parts.Count -gt 0) {
+            Write-CMTraceLog -Message ('Servicing residue left in place: {0:N0} MB ({1}). Windows recreates all of it on first boot, and -StripImageResidue removes it.' -f $LeftMB, ($Parts -join ', '))
+        }
+        else {
+            Write-CMTraceLog -Message 'No servicing residue worth noting in this image.'
+        }
+        # Still on the console, because these come from the source image rather than from servicing, and ship in the ISO.
+        if ($Found.Count -gt 0) {
+            Write-HostTimestamp "    Found leftovers that clean Microsoft media never contains: $($Found -join ', '). They will ship in the ISO. -StripImageResidue removes them, but they mean the source image was captured from an installed machine." -ForegroundColor Yellow
+        }
+        return
     }
 
     foreach ($Relative in $ClearFolders) {

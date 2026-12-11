@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.11.22.10   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.13   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.11.22.10'
+$ScriptVersion = '2026.12.10.13'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -665,6 +665,9 @@ $script:OfflineLcuCapNoted  = $null
 # Filled in as servicing happens, because by the time the tattoo is written the images are already
 # dismounted and DISM's own log is the only other record of which package landed on which image.
 $script:TattooServicing   = New-Object System.Collections.Generic.List[object]
+# The packages that went into a recovery image only to bring its servicing stack forward, so the build record can
+# judge each recovery image by its Safe OS result alone.
+$script:WinReStackPackages = New-Object System.Collections.Generic.List[string]
 $script:TattooResidueMB   = 0
 $script:TattooResidueFound = New-Object System.Collections.Generic.List[string]
 # Sampled as the run goes, because winre.wim only exists while its edition is mounted and install.wim is
@@ -4388,14 +4391,93 @@ function Format-DismProgressDetail {
     param(
         [int]$Percent,
         [TimeSpan]$Elapsed,
-        [TimeSpan]$Unchanged
+        [TimeSpan]$Unchanged,
+        # How long since DISM last wrote to its log, or $null when there is no log to watch. Shown only once the
+        # percentage has stalled, where it is the one sign left of whether DISM is still doing anything.
+        [Nullable[TimeSpan]]$LogAge
     )
     $Taken = Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Elapsed.TotalSeconds)))
-    if ($Percent -lt 0) { return "Working ($Taken)" }
+    $Log = ''
+    if ($null -ne $LogAge) {
+        # PowerShell hands over a Nullable already unwrapped, so .TotalSeconds is read directly, not through .Value.
+        $Seconds = [math]::Max(0, [math]::Floor($LogAge.TotalSeconds))
+        $Ago = if ($Seconds -lt 60) { "${Seconds}s" } else { Format-Duration ([TimeSpan]::FromSeconds($Seconds)) }
+        # The log is checked once a second, so 0s means it grew since the last look: DISM is writing it right now.
+        $Log = if ($Seconds -eq 0) { 'log being written' } else { "log written $Ago ago" }
+    }
+    if ($Percent -lt 0) { return "Working ($Taken$(if ($Log) { ", $Log" }))" }
     if ($Unchanged.TotalSeconds -ge 60) {
-        return "$Taken, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
+        # The log is the better sign of life, so when there is one it replaces how long the figure has stood still,
+        # which reads like a hang to anyone who does not know DISM's percentage stalls as a matter of course.
+        if ($Log) { return "$Taken, still working ($Log)" }
+        return "$Taken, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))"
     }
     return $Taken
+}
+
+# Whether the media's SetupHost.exe is the same build as the Setup engine (SetupCore.dll) it will run against, checked
+# after Sync-SetupEngine. Nothing to compare against counts as a match.
+function Test-SetupHostFitsEngine {
+    param(
+        [version]$SetupHost,
+        [version]$Engine
+    )
+    if (-not $Engine -or -not $SetupHost) { return $true }
+    return $SetupHost -eq $Engine
+}
+
+# Whether a file from boot.wim should replace the media's copy: only when it is a newer build, so a Setup Dynamic
+# Update from the same month is left alone and nothing is ever downgraded. A file without a version to compare is
+# never replaced. Only the build and revision are compared, because not every Setup file numbers itself 10.0.x.y:
+# SetupPlatform is 1.<feature level>.<build>.<revision>, and a newer build can carry a lower feature level.
+function Test-NewerFileVersion {
+    param(
+        [version]$Source,
+        [version]$Destination
+    )
+    if (-not $Source -or -not $Destination) { return $false }
+    if ($Source.Build -ne $Destination.Build) { return $Source.Build -gt $Destination.Build }
+    return $Source.Revision -gt $Destination.Revision
+}
+
+# Brings the media's Setup engine up to the build of the one inside boot.wim index 2: every .exe, .dll and .mui under
+# -From (boot.wim's sources folder) whose copy under -To is an older version replaces it. Files only one side has are
+# left alone, as are files with no version, such as the compatibility data the Setup DU brings. The .mui files go too,
+# because a resource file has to match the DLL it belongs to. Returns the relative paths it replaced.
+function Sync-SetupEngine {
+    param(
+        [Parameter(Mandatory)][string]$From,
+        [Parameter(Mandatory)][string]$To,
+        # Reads a file's version. A parameter so the tests can stand in for real binaries.
+        [scriptblock]$GetVersion = { param($Path) (Get-Item -LiteralPath $Path).VersionInfo.FileVersionRaw }
+    )
+    $Replaced = New-Object System.Collections.Generic.List[string]
+    if (-not (Test-Path -LiteralPath $From) -or -not (Test-Path -LiteralPath $To)) { return $Replaced.ToArray() }
+    $Base = (Get-Item -LiteralPath $From).FullName.TrimEnd('\')
+    foreach ($File in @(Get-ChildItem -LiteralPath $From -File -Recurse -Force -ErrorAction SilentlyContinue)) {
+        if ($File.Extension -notin '.exe', '.dll', '.mui') { continue }
+        $Relative = $File.FullName.Substring($Base.Length + 1)
+        $Dest = Join-Path -Path $To -ChildPath $Relative
+        if (-not (Test-Path -LiteralPath $Dest -PathType Leaf)) { continue }
+        if (-not (Test-NewerFileVersion -Source (& $GetVersion $File.FullName) -Destination (& $GetVersion $Dest))) { continue }
+        Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $File.FullName -Destination $Dest -Force -ErrorAction SilentlyContinue
+        $Replaced.Add($Relative)
+    }
+    return $Replaced.ToArray()
+}
+
+# The size of a file another process is still writing, or -1 when it cannot be read. Read through a handle
+# rather than the directory entry, which NTFS updates lazily for a file held open, so a growing log would
+# otherwise look unchanged until DISM closed it.
+function Get-LiveFileLength {
+    param([string]$Path)
+    if (-not $Path) { return -1 }
+    try {
+        $Stream = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite, Delete')
+        try { return $Stream.Length } finally { $Stream.Dispose() }
+    }
+    catch { return -1 }
 }
 
 # Runs dism.exe and returns everything it printed, leaving $LASTEXITCODE as DISM set it. DISM redraws its
@@ -4429,6 +4511,12 @@ function Invoke-Dism {
     $Progress = New-ProgressLine -Indent $Indent
     $Percent = -1
     $ChangedAt = Get-Date
+    # DISM writes its log throughout, including the long stretches where its percentage sits still, so the log
+    # growing is shown as a sign of life. It is the /LogPath this call names, or DISM's shared default log.
+    $LogArg = @($ArgumentList | Where-Object { "$_" -match '^/LogPath:' }) | Select-Object -Last 1
+    $ActivityLog = if ($LogArg) { ("$LogArg" -replace '^/LogPath:', '').Trim('"') } else { Join-Path -Path $env:SystemRoot -ChildPath 'Logs\DISM\dism.log' }
+    $LogLength = Get-LiveFileLength -Path $ActivityLog
+    $LogChangedAt = Get-Date
     $Proc = $null
     try {
         $Proc = [System.Diagnostics.Process]::Start($Info)
@@ -4445,7 +4533,10 @@ function Invoke-Dism {
                 $NextLine = $Proc.StandardOutput.ReadLineAsync()
             }
             $Now = Get-Date
-            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt))
+            $Length = Get-LiveFileLength -Path $ActivityLog
+            if ($Length -ne $LogLength) { $LogLength = $Length; $LogChangedAt = $Now }
+            $LogAge = if ($LogLength -ge 0) { $Now - $LogChangedAt } else { $null }
+            Update-ProgressLine -State $Progress -Percent $Percent -Detail (Format-DismProgressDetail -Percent $Percent -Elapsed ($Now - $Progress.Start) -Unchanged ($Now - $ChangedAt) -LogAge $LogAge)
         }
         $Proc.WaitForExit()
         foreach ($Line in ($ErrorText.Result -split '\r?\n')) { if ($Line) { $Output.Add($Line) } }
@@ -4563,7 +4654,7 @@ function Invoke-WatchedProcess {
             if ($null -ne $Percent) {
                 # Called out once it has sat long enough to look like a hang, as Format-DismProgressDetail does.
                 $Unchanged = (Get-Date) - $ShownAt
-                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (no change for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
+                if ($Unchanged.TotalSeconds -ge 60) { $Elapsed = "$Elapsed, still working (at this percentage for $(Format-Duration ([TimeSpan]::FromSeconds([math]::Floor($Unchanged.TotalSeconds)))))" }
                 $Detail = if ($Stage -and $Amount) { "${Stage}: $Amount written, $Elapsed" }
                           elseif ($Stage) { "$Stage, $Elapsed" }
                           elseif ($Amount) { "$Amount written, $Elapsed" }
@@ -4897,7 +4988,11 @@ function Add-UpdateGroup {
         [Parameter(Mandatory)][string]$MountDir,
         [Parameter(Mandatory)][object[]]$Group,
         [string]$Label = 'update package',
-        [string]$ImageLabel
+        [string]$ImageLabel,
+        # DISM error codes that count as the package having done its job here, such as 0x8007007E when the
+        # combined cumulative update goes into WinRE only to bring its servicing stack forward.
+        [string[]]$AcceptErrorCode,
+        [string]$AcceptedDetail
     )
 
     if (-not $Group -or $Group.Count -eq 0) { return $true }
@@ -4962,6 +5057,14 @@ function Add-UpdateGroup {
             if (Test-DismImageUnserviceable -Output $Output -LogPath $DismLog) {
                 $Unserviceable = $true
                 break
+            }
+            if ($AcceptErrorCode) {
+                $Code = Get-DismErrorCode -Output $Output -ExitCode $ExitCode
+                if ($Code -and @($AcceptErrorCode | Where-Object { $_ -ieq $Code }).Count -gt 0) {
+                    Write-HostTimestamp "      Applied (DISM ended with $Code, which is expected here)." -ForegroundColor Green
+                    Add-ServicingResult -Image $ImageLabel -Package (Split-Path -Leaf $Target) -Result 'Applied' -Detail $(if ($AcceptedDetail) { $AcceptedDetail } else { "Ended with $Code, expected here" }) -Checkpoints $Checkpoints
+                    return $true
+                }
             }
 
             if ($Attempt -lt $MaxAttempts) {
@@ -5076,11 +5179,6 @@ function Add-ImageDrivers {
 function Remove-ImageResidue {
     param([Parameter(Mandatory)][string]$MountDir)
 
-    if (-not $StripImageResidue) {
-        Write-HostTimestamp '    Leaving the servicing residue in place (pass -StripImageResidue to remove it).'
-        return
-    }
-
     # Folder contents to clear, keeping the folder itself so nothing has to recreate it.
     $ClearFolders = @(
         'Windows\Logs\CBS'
@@ -5117,6 +5215,37 @@ function Remove-ImageResidue {
                 Measure-Object -Property Length -Sum).Sum
         if ($Sum) { return ($Sum / 1MB) }
         return 0
+    }
+
+    if (-not $StripImageResidue) {
+        # Measured rather than removed, and written to the .log only: the console has no use for a hint on every
+        # image, but the log can say what -StripImageResidue would have taken out of this one.
+        $Parts = New-Object System.Collections.Generic.List[string]
+        $LeftMB = 0
+        foreach ($Relative in ($ClearFolders + $DeleteItems)) {
+            $Full = Join-Path -Path $MountDir -ChildPath $Relative
+            if (-not (Test-Path -LiteralPath $Full)) { continue }
+            $MB = & $Measure $Full
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('{0} {1:N1} MB' -f $Relative, $MB)) }
+        }
+        $Panther = Join-Path -Path $MountDir -ChildPath 'Windows\Panther'
+        if (Test-Path -LiteralPath $Panther -PathType Container) {
+            $MB = ((Get-ChildItem -LiteralPath $Panther -File -Recurse -Force -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Extension -in '.log', '.etl', '.evtx' } | Measure-Object -Property Length -Sum).Sum) / 1MB
+            if ($MB -ge 0.1) { $LeftMB += $MB; $Parts.Add(('Windows\Panther logs {0:N1} MB' -f $MB)) }
+        }
+        $Found = @($Suspect | Where-Object { Test-Path -LiteralPath (Join-Path -Path $MountDir -ChildPath $_) })
+        if ($Parts.Count -gt 0) {
+            Write-CMTraceLog -Message ('Servicing residue left in place: {0:N0} MB ({1}). Windows recreates all of it on first boot, and -StripImageResidue removes it.' -f $LeftMB, ($Parts -join ', '))
+        }
+        else {
+            Write-CMTraceLog -Message 'No servicing residue worth noting in this image.'
+        }
+        # Still on the console, because these come from the source image rather than from servicing, and ship in the ISO.
+        if ($Found.Count -gt 0) {
+            Write-HostTimestamp "    Found leftovers that clean Microsoft media never contains: $($Found -join ', '). They will ship in the ISO. -StripImageResidue removes them, but they mean the source image was captured from an installed machine." -ForegroundColor Yellow
+        }
+        return
     }
 
     foreach ($Relative in $ClearFolders) {
@@ -7687,7 +7816,7 @@ else {
             }
         }
         else {
-            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, the LCU does not apply to WinRE).' -ForegroundColor Yellow
+            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, WinRE is patched with the Safe OS update, not the LCU).' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }
@@ -7833,8 +7962,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 Write-HostTimestamp '    Mounting the image...'
                 Mount-WindowsImage -ImagePath $InstallWimExtracted -Index $Index -Path $MountDir -ErrorAction Stop | Out-Null
 
-                # Per Microsoft, the recovery image inside this edition is patched with the Safe OS Dynamic
-                # Update and never with the LCU, so with no Safe OS package there is nothing to mount for.
+                # Per Microsoft, the recovery image inside this edition gets the servicing stack and then the Safe OS
+                # Dynamic Update, so with no Safe OS package there is nothing to mount for.
                 $WinReWim = Join-Path $MountDir 'Windows\System32\Recovery\winre.wim'
                 $WinReLabel = "winre.wim (inside index $Index, $EditionName)"
                 $WinReSizeLabel = "winre.wim (index $Index)"
@@ -7873,6 +8002,31 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                 Write-HostTimestamp '    Servicing the recovery image (winre.wim)...'
                                 Mount-WindowsImage -ImagePath $WinReWim -Index 1 -Path $WinReMount -ErrorAction Stop | Out-Null
                                 $script:ImageUnserviceable = $false
+                                # Microsoft's step 1 for WinRE: bring its servicing stack up to the LCU's before the Safe OS
+                                # update, which can expect it. Not fatal on its own, since the Safe OS update still gets a turn.
+                                $StackGroups = @($UpdateGroups | Where-Object { $script:ServicingStackFiles.Contains("$(@($_)[-1])") })
+                                if ($StackGroups.Count -gt 0) {
+                                    # Windows 10 and Server up to 2022 pack the stack as its own file, which is quick to apply.
+                                    foreach ($Group in $StackGroups) {
+                                        $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($Group)[-1])"))
+                                        Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
+                                        if ($script:ImageUnserviceable) { break }
+                                    }
+                                }
+                                elseif ($script:Lcu) {
+                                    # From 24H2 and Server 2025 there is no separate stack file to pull out, so this does what
+                                    # Microsoft's procedure does: add the whole combined update, with its checkpoints staged beside
+                                    # it. Only the stack is applicable to WinRE, and DISM usually ends with 0x8007007E, which
+                                    # Microsoft documents as a known result that is safe to ignore.
+                                    Write-HostTimestamp '      This update carries no separate servicing stack file, so the cumulative update goes in to bring the recovery image''s servicing stack forward, as Microsoft''s procedure does.'
+                                    $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($script:Lcu)[-1])"))
+                                    Add-UpdateGroup -MountDir $WinReMount -Group @($script:Lcu) -Label 'cumulative update (for the servicing stack)' -ImageLabel $WinReLabel -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward. DISM ended with 0x8007007E, a known result Microsoft says to ignore' | Out-Null
+                                }
+                                if ($script:ImageUnserviceable) {
+                                    # Recorded here because the Safe OS update never gets a turn, and its result is what the build record reports.
+                                    Add-ServicingResult -Image $WinReLabel -Package 'Safe OS Dynamic Update' -Result 'Failed' -Detail 'Not attempted: the servicing stack update left the recovery image unserviceable'
+                                    throw 'DISM reports the recovery image can no longer be serviced, so it was discarded'
+                                }
                                 Add-UpdateGroup -MountDir $WinReMount -Group $SafeOsGroup -Label 'Safe OS Dynamic Update' -ImageLabel $WinReLabel | Out-Null
                                 if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Write-HostTimestamp '      Cleaning up the recovery image component store (/StartComponentCleanup /ResetBase)...'
@@ -7960,8 +8114,9 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
     }
 
     # 2) Apply the Setup Dynamic Update to the media's sources folder. This refreshes the loose Windows
-    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then
-    # overwrites setup.exe/setuphost.exe from the serviced boot.wim, matching Microsoft's documented order.
+    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then brings the
+    # Setup engine up to the serviced boot.wim's build, setup.exe and setuphost.exe included, after Microsoft's
+    # documented order.
     if ($script:SetupDu) {
         Invoke-Task -Description 'Applying the Setup Dynamic Update to the media sources folder...' -ScriptBlock {
             $MediaSources = Join-Path $ExtractDir 'sources'
@@ -7990,6 +8145,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
         if (Test-Path -LiteralPath $SetupStage) { Remove-Item -LiteralPath $SetupStage -Recurse -Force -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $SetupStage -Force -ErrorAction SilentlyContinue | Out-Null
         $BootImages = Get-WindowsImage -ImagePath $BootWim -ErrorAction SilentlyContinue
+        $DotNetFiles = @(@($script:DotNet) | Where-Object { $_ } | ForEach-Object { "$_" })
         foreach ($BootImg in $BootImages) {
             Invoke-Task -Description "Servicing boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))..." -ScriptBlock {
                 try {
@@ -7998,6 +8154,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     $BootLabel = "boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))"
                     $script:ImageUnserviceable = $false
                     foreach ($Group in $UpdateGroups) {
+                        # WinPE has no .NET Framework, so Microsoft gives it only the servicing stack and the LCU.
+                        if ($DotNetFiles -contains "$(@($Group)[-1])") { continue }
                         $GroupLabel = if ($script:ServicingStackFiles.Contains("$(@($Group)[-1])")) { 'servicing stack update' } else { 'update package' }
                         Add-UpdateGroup -MountDir $MountDir -Group $Group -Label $GroupLabel -ImageLabel $BootLabel | Out-Null
                         if ($script:ImageUnserviceable) { break }
@@ -8016,6 +8174,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     if ([int]$BootImg.ImageIndex -eq 2) {
                         Add-ImageDrivers -MountDir $MountDir -InfFiles $script:DriverInfFiles -ImageLabel "boot.wim index 2 ($($BootImg.ImageName))" | Out-Null
                     }
+                    # Without /ResetBase, as boot.wim has always been cleaned here, although Microsoft's sample uses it on
+                    # WinPE. The re-export below still takes back most of the space.
                     if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup' | Out-Null }
                     Remove-ImageResidue -MountDir $MountDir
 
@@ -8040,6 +8200,12 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                             elseif ($Item.Required) {
                                 Write-HostTimestamp "      $($Item.From) was not found in boot.wim index 2." -ForegroundColor Yellow
                             }
+                        }
+                        # The whole Setup engine as well, not just setup.exe and setuphost.exe, so the media's copy can be
+                        # brought to the same build (see Sync-SetupEngine).
+                        $EngineSource = Join-Path $MountDir 'sources'
+                        if (Test-Path -LiteralPath $EngineSource) {
+                            Copy-Item -LiteralPath $EngineSource -Destination (Join-Path $SetupStage 'sources') -Recurse -Force -ErrorAction SilentlyContinue
                         }
                     }
 
@@ -8093,13 +8259,29 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 return
             }
             $MediaSources = Join-Path $ExtractDir 'sources'
-            foreach ($Name in @('setup.exe', 'setuphost.exe')) {
-                $Staged = Join-Path $SetupStage $Name
-                if (Test-Path -LiteralPath $Staged) {
-                    $Dest = Join-Path $MediaSources $Name
-                    if (Test-Path -LiteralPath $Dest) { Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }
-                    Copy-Item -LiteralPath $Staged -Destination $Dest -Force -ErrorAction SilentlyContinue
-                    Write-HostTimestamp "  Replaced sources\$Name." -ForegroundColor Green
+            # Setup checks two things against sources\setuphost.exe. Started from boot.wim, it wants the media's Setup
+            # files to be its own build, or it reports "A media driver your computer needs is missing". After it
+            # copies sources\ to the target disk, it runs setuphost.exe there against the engine DLLs beside it, which
+            # must be the same build, or it fails with a bare "Windows 11 installation has failed". A Setup DU from the
+            # LCU's month satisfies both. When Microsoft skips a month the newest DU is older than boot.wim, so every
+            # engine file boot.wim has a newer copy of is brought up to it, not just setup.exe and setuphost.exe.
+            $Synced = @(Sync-SetupEngine -From (Join-Path $SetupStage 'sources') -To $MediaSources)
+            if ($Synced.Count -gt 0) {
+                $Build = (Get-Item -LiteralPath (Join-Path $SetupStage 'setup.exe')).VersionInfo.FileVersionRaw
+                Write-HostTimestamp "  Brought $($Synced.Count) Setup file(s) in sources\ up to boot.wim's build, $Build." -ForegroundColor Green
+                Write-CMTraceLog -Message "Setup files replaced from boot.wim: $($Synced -join ', ')"
+                Add-ServicingResult -Image 'media sources folder' -Package "$($Synced.Count) Setup file(s) from boot.wim" -Result 'Applied' -Detail "Brought up to $Build"
+            }
+            else {
+                Write-HostTimestamp "  The Setup files in sources\ are already at boot.wim's build."
+            }
+            $HostFile = Join-Path $MediaSources 'setuphost.exe'
+            $EngineDll = Join-Path $MediaSources 'SetupCore.dll'
+            if ((Test-Path -LiteralPath $HostFile) -and (Test-Path -LiteralPath $EngineDll)) {
+                $HostVersion = (Get-Item -LiteralPath $HostFile).VersionInfo.FileVersionRaw
+                $EngineVersion = (Get-Item -LiteralPath $EngineDll).VersionInfo.FileVersionRaw
+                if (-not (Test-SetupHostFitsEngine -SetupHost $HostVersion -Engine $EngineVersion)) {
+                    Write-HostTimestamp "  sources\setuphost.exe ($HostVersion) and SetupCore.dll ($EngineVersion) are still different builds, so Windows Setup started from this media may fail." -ForegroundColor Yellow
                 }
             }
 
@@ -8348,7 +8530,9 @@ if (-not $SkipTattoo) {
         $RemovedNames   = @($script:SourceMediaDropped) + @($InstallImages | Where-Object { $KeepIndexes -notcontains [int]$_.ImageIndex } | ForEach-Object { "$($_.ImageName)" })
         $UnpatchedNames = @($InstallImages | Where-Object { ($KeepIndexes -contains [int]$_.ImageIndex) -and ($ServiceIndexes -notcontains [int]$_.ImageIndex) } | ForEach-Object { "$($_.ImageName)" })
         $Failed         = @($script:TattooServicing | Where-Object { $_.Result -eq 'Failed' })
-        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' })
+        # The servicing stack that goes in first is a step toward the Safe OS update, not an outcome of its own, so
+        # only the Safe OS results decide each edition's status. They are still listed under Servicing.
+        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and -not $script:WinReStackPackages.Contains("$($_.Package)") })
         $WinReApplied   = @($WinReResults | Where-Object { $_.Result -eq 'Applied' }).Count
         $WinReFailed    = @($WinReResults | Where-Object { $_.Result -eq 'Failed' }).Count
         $WinReSkipped   = @($WinReResults | Where-Object { $_.Result -eq 'Skipped' }).Count

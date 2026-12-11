@@ -171,7 +171,7 @@ else {
             }
         }
         else {
-            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, the LCU does not apply to WinRE).' -ForegroundColor Yellow
+            Write-HostTimestamp '  No Safe OS Dynamic Update was found, so WinRE update integration will be skipped (per Microsoft, WinRE is patched with the Safe OS update, not the LCU).' -ForegroundColor Yellow
             Write-Host $LineBreak
         }
     }

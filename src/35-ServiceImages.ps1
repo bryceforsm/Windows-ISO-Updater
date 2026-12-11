@@ -104,8 +104,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 Write-HostTimestamp '    Mounting the image...'
                 Mount-WindowsImage -ImagePath $InstallWimExtracted -Index $Index -Path $MountDir -ErrorAction Stop | Out-Null
 
-                # Per Microsoft, the recovery image inside this edition is patched with the Safe OS Dynamic
-                # Update and never with the LCU, so with no Safe OS package there is nothing to mount for.
+                # Per Microsoft, the recovery image inside this edition gets the servicing stack and then the Safe OS
+                # Dynamic Update, so with no Safe OS package there is nothing to mount for.
                 $WinReWim = Join-Path $MountDir 'Windows\System32\Recovery\winre.wim'
                 $WinReLabel = "winre.wim (inside index $Index, $EditionName)"
                 $WinReSizeLabel = "winre.wim (index $Index)"
@@ -144,6 +144,31 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                 Write-HostTimestamp '    Servicing the recovery image (winre.wim)...'
                                 Mount-WindowsImage -ImagePath $WinReWim -Index 1 -Path $WinReMount -ErrorAction Stop | Out-Null
                                 $script:ImageUnserviceable = $false
+                                # Microsoft's step 1 for WinRE: bring its servicing stack up to the LCU's before the Safe OS
+                                # update, which can expect it. Not fatal on its own, since the Safe OS update still gets a turn.
+                                $StackGroups = @($UpdateGroups | Where-Object { $script:ServicingStackFiles.Contains("$(@($_)[-1])") })
+                                if ($StackGroups.Count -gt 0) {
+                                    # Windows 10 and Server up to 2022 pack the stack as its own file, which is quick to apply.
+                                    foreach ($Group in $StackGroups) {
+                                        $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($Group)[-1])"))
+                                        Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
+                                        if ($script:ImageUnserviceable) { break }
+                                    }
+                                }
+                                elseif ($script:Lcu) {
+                                    # From 24H2 and Server 2025 there is no separate stack file to pull out, so this does what
+                                    # Microsoft's procedure does: add the whole combined update, with its checkpoints staged beside
+                                    # it. Only the stack is applicable to WinRE, and DISM usually ends with 0x8007007E, which
+                                    # Microsoft documents as a known result that is safe to ignore.
+                                    Write-HostTimestamp '      This update carries no separate servicing stack file, so the cumulative update goes in to bring the recovery image''s servicing stack forward, as Microsoft''s procedure does.'
+                                    $script:WinReStackPackages.Add((Split-Path -Leaf "$(@($script:Lcu)[-1])"))
+                                    Add-UpdateGroup -MountDir $WinReMount -Group @($script:Lcu) -Label 'cumulative update (for the servicing stack)' -ImageLabel $WinReLabel -AcceptErrorCode '0x8007007E' -AcceptedDetail 'Servicing stack brought forward. DISM ended with 0x8007007E, a known result Microsoft says to ignore' | Out-Null
+                                }
+                                if ($script:ImageUnserviceable) {
+                                    # Recorded here because the Safe OS update never gets a turn, and its result is what the build record reports.
+                                    Add-ServicingResult -Image $WinReLabel -Package 'Safe OS Dynamic Update' -Result 'Failed' -Detail 'Not attempted: the servicing stack update left the recovery image unserviceable'
+                                    throw 'DISM reports the recovery image can no longer be serviced, so it was discarded'
+                                }
                                 Add-UpdateGroup -MountDir $WinReMount -Group $SafeOsGroup -Label 'Safe OS Dynamic Update' -ImageLabel $WinReLabel | Out-Null
                                 if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Write-HostTimestamp '      Cleaning up the recovery image component store (/StartComponentCleanup /ResetBase)...'
@@ -231,8 +256,9 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
     }
 
     # 2) Apply the Setup Dynamic Update to the media's sources folder. This refreshes the loose Windows
-    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then
-    # overwrites setup.exe/setuphost.exe from the serviced boot.wim, matching Microsoft's documented order.
+    # Setup binaries, the compatibility database and replacement component manifests. Step 3 then brings the
+    # Setup engine up to the serviced boot.wim's build, setup.exe and setuphost.exe included, after Microsoft's
+    # documented order.
     if ($script:SetupDu) {
         Invoke-Task -Description 'Applying the Setup Dynamic Update to the media sources folder...' -ScriptBlock {
             $MediaSources = Join-Path $ExtractDir 'sources'
@@ -261,6 +287,7 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
         if (Test-Path -LiteralPath $SetupStage) { Remove-Item -LiteralPath $SetupStage -Recurse -Force -ErrorAction SilentlyContinue }
         New-Item -ItemType Directory -Path $SetupStage -Force -ErrorAction SilentlyContinue | Out-Null
         $BootImages = Get-WindowsImage -ImagePath $BootWim -ErrorAction SilentlyContinue
+        $DotNetFiles = @(@($script:DotNet) | Where-Object { $_ } | ForEach-Object { "$_" })
         foreach ($BootImg in $BootImages) {
             Invoke-Task -Description "Servicing boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))..." -ScriptBlock {
                 try {
@@ -269,6 +296,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     $BootLabel = "boot.wim index $($BootImg.ImageIndex) ($($BootImg.ImageName))"
                     $script:ImageUnserviceable = $false
                     foreach ($Group in $UpdateGroups) {
+                        # WinPE has no .NET Framework, so Microsoft gives it only the servicing stack and the LCU.
+                        if ($DotNetFiles -contains "$(@($Group)[-1])") { continue }
                         $GroupLabel = if ($script:ServicingStackFiles.Contains("$(@($Group)[-1])")) { 'servicing stack update' } else { 'update package' }
                         Add-UpdateGroup -MountDir $MountDir -Group $Group -Label $GroupLabel -ImageLabel $BootLabel | Out-Null
                         if ($script:ImageUnserviceable) { break }
@@ -287,6 +316,8 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                     if ([int]$BootImg.ImageIndex -eq 2) {
                         Add-ImageDrivers -MountDir $MountDir -InfFiles $script:DriverInfFiles -ImageLabel "boot.wim index 2 ($($BootImg.ImageName))" | Out-Null
                     }
+                    # Without /ResetBase, as boot.wim has always been cleaned here, although Microsoft's sample uses it on
+                    # WinPE. The re-export below still takes back most of the space.
                     if ($UpdateGroups.Count -gt 0) { Invoke-Dism -ArgumentList "/Image:$MountDir", '/Cleanup-Image', '/StartComponentCleanup' | Out-Null }
                     Remove-ImageResidue -MountDir $MountDir
 
@@ -311,6 +342,12 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                             elseif ($Item.Required) {
                                 Write-HostTimestamp "      $($Item.From) was not found in boot.wim index 2." -ForegroundColor Yellow
                             }
+                        }
+                        # The whole Setup engine as well, not just setup.exe and setuphost.exe, so the media's copy can be
+                        # brought to the same build (see Sync-SetupEngine).
+                        $EngineSource = Join-Path $MountDir 'sources'
+                        if (Test-Path -LiteralPath $EngineSource) {
+                            Copy-Item -LiteralPath $EngineSource -Destination (Join-Path $SetupStage 'sources') -Recurse -Force -ErrorAction SilentlyContinue
                         }
                     }
 
@@ -364,13 +401,29 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                 return
             }
             $MediaSources = Join-Path $ExtractDir 'sources'
-            foreach ($Name in @('setup.exe', 'setuphost.exe')) {
-                $Staged = Join-Path $SetupStage $Name
-                if (Test-Path -LiteralPath $Staged) {
-                    $Dest = Join-Path $MediaSources $Name
-                    if (Test-Path -LiteralPath $Dest) { Set-ItemProperty -LiteralPath $Dest -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }
-                    Copy-Item -LiteralPath $Staged -Destination $Dest -Force -ErrorAction SilentlyContinue
-                    Write-HostTimestamp "  Replaced sources\$Name." -ForegroundColor Green
+            # Setup checks two things against sources\setuphost.exe. Started from boot.wim, it wants the media's Setup
+            # files to be its own build, or it reports "A media driver your computer needs is missing". After it
+            # copies sources\ to the target disk, it runs setuphost.exe there against the engine DLLs beside it, which
+            # must be the same build, or it fails with a bare "Windows 11 installation has failed". A Setup DU from the
+            # LCU's month satisfies both. When Microsoft skips a month the newest DU is older than boot.wim, so every
+            # engine file boot.wim has a newer copy of is brought up to it, not just setup.exe and setuphost.exe.
+            $Synced = @(Sync-SetupEngine -From (Join-Path $SetupStage 'sources') -To $MediaSources)
+            if ($Synced.Count -gt 0) {
+                $Build = (Get-Item -LiteralPath (Join-Path $SetupStage 'setup.exe')).VersionInfo.FileVersionRaw
+                Write-HostTimestamp "  Brought $($Synced.Count) Setup file(s) in sources\ up to boot.wim's build, $Build." -ForegroundColor Green
+                Write-CMTraceLog -Message "Setup files replaced from boot.wim: $($Synced -join ', ')"
+                Add-ServicingResult -Image 'media sources folder' -Package "$($Synced.Count) Setup file(s) from boot.wim" -Result 'Applied' -Detail "Brought up to $Build"
+            }
+            else {
+                Write-HostTimestamp "  The Setup files in sources\ are already at boot.wim's build."
+            }
+            $HostFile = Join-Path $MediaSources 'setuphost.exe'
+            $EngineDll = Join-Path $MediaSources 'SetupCore.dll'
+            if ((Test-Path -LiteralPath $HostFile) -and (Test-Path -LiteralPath $EngineDll)) {
+                $HostVersion = (Get-Item -LiteralPath $HostFile).VersionInfo.FileVersionRaw
+                $EngineVersion = (Get-Item -LiteralPath $EngineDll).VersionInfo.FileVersionRaw
+                if (-not (Test-SetupHostFitsEngine -SetupHost $HostVersion -Engine $EngineVersion)) {
+                    Write-HostTimestamp "  sources\setuphost.exe ($HostVersion) and SetupCore.dll ($EngineVersion) are still different builds, so Windows Setup started from this media may fail." -ForegroundColor Yellow
                 }
             }
 
