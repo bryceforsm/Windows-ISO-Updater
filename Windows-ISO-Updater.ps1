@@ -1,6 +1,6 @@
 # GENERATED FILE. Edit the files in src\ and run tools\Build-Script.ps1, because changes made here are overwritten.
 # Windows ISO Updater
-# Version: 2026.12.10.1   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
+# Version: 2026.12.10.2   (date-based, stamped automatically by tools\Update-Version.ps1 on commit)
 #
 #region Script overview
 # This script builds a fully up-to-date ("slipstreamed") Windows 11, Windows 10 or Windows Server
@@ -323,7 +323,7 @@ $script:ScriptPath = $PSCommandPath
 
 # Kept in step with the header comment by tools\Update-Version.ps1, and shown in the log and recorded in
 # the build stamp so a finished ISO can be traced back to the exact script that built it.
-$ScriptVersion = '2026.12.10.1'
+$ScriptVersion = '2026.12.10.2'
 
 # A scheduled run has nobody to answer a prompt.
 if ($Scheduled) {
@@ -7880,7 +7880,11 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                     Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
                                     if ($script:ImageUnserviceable) { break }
                                 }
-                                if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
+                                if ($script:ImageUnserviceable) {
+                                    # Recorded here because the Safe OS update never gets a turn, and its result is what the build record reports.
+                                    Add-ServicingResult -Image $WinReLabel -Package 'Safe OS Dynamic Update' -Result 'Failed' -Detail 'Not attempted: the servicing stack update left the recovery image unserviceable'
+                                    throw 'DISM reports the recovery image can no longer be serviced, so it was discarded'
+                                }
                                 Add-UpdateGroup -MountDir $WinReMount -Group $SafeOsGroup -Label 'Safe OS Dynamic Update' -ImageLabel $WinReLabel | Out-Null
                                 if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Write-HostTimestamp '      Cleaning up the recovery image component store (/StartComponentCleanup /ResetBase)...'
@@ -8359,7 +8363,10 @@ if (-not $SkipTattoo) {
         $RemovedNames   = @($script:SourceMediaDropped) + @($InstallImages | Where-Object { $KeepIndexes -notcontains [int]$_.ImageIndex } | ForEach-Object { "$($_.ImageName)" })
         $UnpatchedNames = @($InstallImages | Where-Object { ($KeepIndexes -contains [int]$_.ImageIndex) -and ($ServiceIndexes -notcontains [int]$_.ImageIndex) } | ForEach-Object { "$($_.ImageName)" })
         $Failed         = @($script:TattooServicing | Where-Object { $_.Result -eq 'Failed' })
-        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' })
+        # The servicing stack that goes in first is a step toward the Safe OS update, not an outcome of its own, so
+        # only the Safe OS results decide each edition's status. They are still listed under Servicing.
+        $StackLeaves    = @($script:ServicingStackFiles | ForEach-Object { Split-Path -Leaf "$_" })
+        $WinReResults   = @($script:TattooServicing | Where-Object { "$($_.Image)" -like 'winre.wim*' -and $StackLeaves -notcontains "$($_.Package)" })
         $WinReApplied   = @($WinReResults | Where-Object { $_.Result -eq 'Applied' }).Count
         $WinReFailed    = @($WinReResults | Where-Object { $_.Result -eq 'Failed' }).Count
         $WinReSkipped   = @($WinReResults | Where-Object { $_.Result -eq 'Skipped' }).Count

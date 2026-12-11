@@ -151,7 +151,11 @@ if ($UpdateGroups.Count -gt 0 -or $script:DriverInfFiles.Count -gt 0) {
                                     Add-UpdateGroup -MountDir $WinReMount -Group $Group -Label 'servicing stack update' -ImageLabel $WinReLabel | Out-Null
                                     if ($script:ImageUnserviceable) { break }
                                 }
-                                if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
+                                if ($script:ImageUnserviceable) {
+                                    # Recorded here because the Safe OS update never gets a turn, and its result is what the build record reports.
+                                    Add-ServicingResult -Image $WinReLabel -Package 'Safe OS Dynamic Update' -Result 'Failed' -Detail 'Not attempted: the servicing stack update left the recovery image unserviceable'
+                                    throw 'DISM reports the recovery image can no longer be serviced, so it was discarded'
+                                }
                                 Add-UpdateGroup -MountDir $WinReMount -Group $SafeOsGroup -Label 'Safe OS Dynamic Update' -ImageLabel $WinReLabel | Out-Null
                                 if ($script:ImageUnserviceable) { throw 'DISM reports the recovery image can no longer be serviced, so it was discarded' }
                                 Write-HostTimestamp '      Cleaning up the recovery image component store (/StartComponentCleanup /ResetBase)...'
