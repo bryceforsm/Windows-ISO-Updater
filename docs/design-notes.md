@@ -302,6 +302,27 @@ What remains after that is genuine variance in what `/ResetBase` managed to recl
 
 If two builds still differ by hundreds of megabytes, compare their stamps rather than guessing. A `Result` of `SuccessWithWarnings` means a package failed to apply to at least one edition and that ISO is genuinely under-patched.
 
+## Why the Build Runs One Step at a Time
+
+This section is still being worked out. A full build takes a long time, and I'm doing my best to find ways to make it faster. What follows is where that has got to so far, not a final answer, so it will change as I test more and learn more.
+
+A build takes long enough that running DISM alongside something else looks like an easy win. Most of the run can't overlap, though, because each step needs the result of the one before it:
+
+1. **The ISO has to be extracted before anything is serviced.** DISM works on `install.wim` and `boot.wim`, and they only exist once the media has been copied out of the ISO.
+2. **The image has to be read before the updates can be chosen.** The catalog searches go by the build and architecture inside `install.wim`, so the downloads can't start until the media has been extracted and inspected either.
+3. **oscdimg packages what DISM finished.** The ISO is built from the serviced and re-exported media folder, so it can't be written while servicing is still changing that folder.
+
+That leaves only a few places where two things could run side by side, and most of them cost more than they save:
+
+- **Servicing `boot.wim` while `install.wim` is being serviced.** This would save roughly the time `boot.wim` takes. It would also need a second mount folder and two DISM processes competing for the same disk, with their output interleaved in the console and the log, and mount recovery and failure handling would have to cope with two mounts at once. It also breaks [Microsoft's documented order](https://learn.microsoft.com/en-us/windows/deployment/update/media-dynamic-update): the Setup Dynamic Update goes into the media first, then `boot.wim` is serviced, and then the media's Setup files are brought up to the serviced `boot.wim`'s build (see [Why Both boot.wim Indexes Are Serviced](#why-both-bootwim-indexes-are-serviced)).
+- **Servicing several `install.wim` editions at once.** On media with many editions this could save the most, but every edition lives in the same WIM, and DISM won't mount one image read/write twice. Two processes committing into the same archive isn't safe either, so each edition would first have to be exported to a WIM of its own. The editions also aren't independent: every edition after the first reuses the recovery image serviced with the first one (see [Why Build From Media That Is Already Current](#why-build-from-media-that-is-already-current)), so the first one has to finish before the others can start.
+- **Downloading the updates while the ISO downloads.** This saves a few minutes at most, and it only works when the build is known before the image is read, which is only true for an ISO the script has seen before.
+- **Building the recovery ISO while the installation ISO is built.** Both are written after servicing ends and neither needs the other, so this is the one overlap that is simple and safe. The recovery ISO is small, though, so the gain is small too.
+
+Running more DISM at once also helps less than it looks. Offline servicing is mostly limited by the disk and by the servicing stack, so two DISM processes sharing one drive rarely finish in half the time. What moves the total more is making each DISM step cheaper: `-ExcludeWorkPathFromDefender` stops real-time scanning of the folders DISM works in, and a fast local drive for `-WorkPath` speeds up every step. The *Time spent on each step* summary at the end of a run shows where the time actually goes, and it is the number to check before deciding any overlap is worth its cost.
+
+If you have timings from your own builds, or have found something that speeds them up, I'd like to hear about it. Real numbers from other hardware are exactly what this part still needs.
+
 ## Why PowerShell
 
 A tool like this could be written in almost anything. Most of a build is spent waiting on DISM, downloads and the disk, so the language barely affects how long a run takes. What it does affect is what you need before the first run, how well the language fits the tools the work depends on, and whether you can read what you are about to run as administrator. PowerShell wins on all three.
