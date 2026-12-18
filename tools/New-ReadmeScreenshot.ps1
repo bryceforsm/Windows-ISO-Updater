@@ -28,7 +28,7 @@ param(
 
     [Parameter(HelpMessage = 'Console width in characters. Longer lines wrap between words, as the script wraps them')]
     [ValidateRange(60, 220)]
-    [int]$Columns = 100,
+    [int]$Columns = 110,
 
     [Parameter(HelpMessage = 'Version shown in the header. Defaults to the one in src\03-Startup.ps1')]
     [string]$Version
@@ -169,8 +169,11 @@ $Summary = [ordered]@{
     'Run time'     = Format-Duration ($Finished - $script:RunStart)
     'Build record' = '\WISO-Build on the ISO'
 }
-# In the message column, after the timestamp and symbol, as Write-SummaryBox draws it.
-foreach ($BoxLine in (Format-SummaryBox -Title 'Done. Your updated Windows installation ISO is ready' -Rows $Summary -Width ($Columns - 13) -Style $script:Style)) {
+# In the message column, after the timestamp and symbol, as Write-SummaryBox draws it. On a console too narrow
+# for the box, Format-SummaryBox lists the rows without one, which would leave the picture without its box.
+$BoxLines = @(Format-SummaryBox -Title 'Done. Your updated Windows installation ISO is ready' -Rows $Summary -Width ($Columns - 13) -Style $script:Style)
+if (-not $BoxLines[0].StartsWith($script:Style.TopLeft)) { throw "The summary box does not fit in $Columns columns. Pass a larger -Columns." }
+foreach ($BoxLine in $BoxLines) {
     $script:Lines.Add([pscustomobject]@{ Text = (' ' * 13) + $BoxLine; Color = 'Green' })
 }
 Add-Rule
